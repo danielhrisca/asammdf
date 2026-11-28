@@ -31,6 +31,7 @@ from ...blocks.utils import (
     UniqueDB,
 )
 from ...blocks.v4_blocks import EventBlock, HeaderBlock
+from ...blocks.utils import NOT_FOUND
 from ...signal import Signal
 from .. import utils
 from ..dialogs.advanced_search import AdvancedSearch
@@ -57,7 +58,6 @@ from .xy import XY
 
 COMPONENT = re.compile(r"\[(?P<index>\d+)\]$")
 SIG_RE = re.compile(r"\{\{(?!\}\})(?P<name>.*?)\}\}")
-NOT_FOUND = 0xFFFFFFFF
 
 SNAP_PIXELS_DISTANCE = 20
 CASCADE_PIXELS_DISTANCE = SNAP_PIXELS_DISTANCE + 10
@@ -1984,7 +1984,7 @@ class WithMDIArea:
             signals = pd.concat(dfs).sort_index()
 
             index = pd.Index(range(len(signals)))
-            signals.set_index(index, inplace=True)
+            signals.index = index
 
         del dfs
 
@@ -2539,7 +2539,7 @@ class WithMDIArea:
         else:
             signals = pd.concat(dfs).sort_index()
             index = pd.Index(range(len(signals)))
-            signals.set_index(index, inplace=True)
+            signals.index = index
 
         del dfs
 
@@ -3085,8 +3085,9 @@ class WithMDIArea:
                         elif event.range_type == v4c.EVENT_RANGE_TYPE_BEGINNING:
                             events.append([event_info])
                         else:
-                            if event.parent is not None:
-                                parent = events[event.parent]
+                            start = event.range_start if event.range_start is not None else event.parent
+                            if start is not None:
+                                parent = events[start]
                                 parent.append(event_info)
                             events.append(None)
                     events = [ev for ev in events if ev is not None]
@@ -3312,6 +3313,9 @@ class WithMDIArea:
             signals = pd.concat(dfs, axis=1)
 
             start = min(start)
+
+        for name in signals.columns:
+            ranges.setdefault(name, [])
 
         tabular = Tabular(signals, start=start, parent=self, ranges=ranges, owner=self, channel_selection=selections)
 
@@ -4103,8 +4107,10 @@ class WithMDIArea:
                     elif event.range_type == v4c.EVENT_RANGE_TYPE_BEGINNING:
                         events.append([event_info])
                     else:
-                        parent = events[event.parent]
-                        parent.append(event_info)
+                        start = event.range_start if event.range_start is not None else event.parent
+                        if start is not None:
+                            parent = events[start]
+                            parent.append(event_info)
                         events.append(None)
                 events = [ev for ev in events if ev is not None]
             else:
@@ -4920,13 +4926,13 @@ class WithMDIArea:
                 position = (group_index, index)
                 alias = {}
                 for gp_index, gp in enumerate(file.mdf.groups):
-                    for ch_index, ch in enumerate(gp.channels):
-                        if (gp_index, ch_index) != position and (
+                    for ch in gp.channels:
+                        if (gp_index, ch.index) != position and (
                             ch.data_type,
                             ch.byte_offset,
                             ch.bit_count,
                         ) == info:
-                            alias[ch.name] = (gp_index, ch_index)
+                            alias[ch.name] = (gp_index, ch.index)
 
                 if alias:
                     alias_text = "\n".join(

@@ -9,12 +9,13 @@ from typing import Any
 import unittest
 import urllib
 import urllib.request
+import warnings
 from zipfile import ZipFile
 
 import numexpr
 import numpy as np
 import numpy.typing as npt
-from pandas import DataFrame
+from pandas import concat, DataFrame
 
 from asammdf import MDF, Signal, SUPPORTED_VERSIONS
 from asammdf.blocks.utils import MdfException
@@ -661,6 +662,33 @@ class TestMDF(unittest.TestCase):
                 if isinstance(inp, BytesIO):
                     inp.close()
 
+    def test_concatenate_keeps_groups_aligned(self) -> None:
+        def make() -> MDF:
+            # two groups with different rasters that start and end together
+            mdf = MDF()
+            mdf.append(Signal(np.arange(3, dtype="f8"), np.linspace(0, 1, 3), name="slow"))
+            mdf.append(Signal(np.arange(6, dtype="f8"), np.linspace(0, 1, 6), name="fast"))
+            return mdf
+
+        for direct_timestamp_continuation in (False, True):
+            with self.subTest(direct_timestamp_continuation=direct_timestamp_continuation):
+                with make() as first, make() as second:
+                    merged = MDF.concatenate(
+                        [first, second], sync=False, direct_timestamp_continuation=direct_timestamp_continuation
+                    )
+                    with merged:
+                        slow, fast = merged.select(["slow", "fast"])
+
+                np.testing.assert_allclose(slow.timestamps[3:], [1.2, 1.7, 2.2])
+                np.testing.assert_allclose(fast.timestamps[6:], np.linspace(1.2, 2.2, 6))
+
+    def test_concatenate_channel_with_other_data_type(self) -> None:
+        first, second = MDF(), MDF()
+        first.append(Signal(np.arange(3, dtype="f8"), np.arange(3.0), name="x"))
+        second.append(Signal(np.arange(3, dtype="i8"), np.arange(3.0, 6.0), name="x"))
+        with first, second, self.assertRaisesRegex(MdfException, "channel x has data type int64 instead of float64"):
+            MDF.concatenate([first, second])
+
     @unittest.skipIf(sys.platform != "win32", "skip for unix for now")
     def test_filter(self) -> None:
         print("MDF read tests")
@@ -737,6 +765,25 @@ class TestMDF(unittest.TestCase):
                 self.assertTrue(scrambled)
                 Path(scrambled).unlink()
 
+    def test_save_to_open_file(self) -> None:
+        t = np.arange(5, dtype="f8")
+        for version in ("3.30", "4.10"):
+            with self.subTest(version=version):
+                with MDF(version=version) as mdf:
+                    mdf.append(Signal(t, t, name="s0"))
+                    path = mdf.save(Path(TestMDF.tempdir.name) / "save_to_open_file", overwrite=True)
+
+                with MDF(path) as mdf:
+                    for i in (1, 2, 3):
+                        mdf.append(Signal(t * i, t, name=f"s{i}"))
+                        mdf.save(path, overwrite=True)
+
+                with MDF(path) as mdf:
+                    self.assertEqual(len(mdf.groups), 4)
+                    np.testing.assert_array_equal(mdf.get("s3").samples, t * 3, strict=True)
+
+                path.unlink()
+
     def test_iter_groups(self) -> None:
         dfs = [
             DataFrame(
@@ -756,6 +803,35 @@ class TestMDF(unittest.TestCase):
             self.assertTrue(mdf_df.equals(dfs[i]))
 
         mdf.close()
+
+    def test_stack_master_only_group(self) -> None:
+        t = np.arange(5, dtype="f8")
+        layouts = {"first": [None, 1], "middle": [0, None, 2], "last": [0, None]}
+        for version in ("3.30", "4.10"):
+            for position, layout in layouts.items():
+                with MDF(version=version) as mdf:
+                    for index in layout:
+                        if index is None:
+                            # channel group with only the master channel
+                            mdf.append(DataFrame(index=t))
+                        else:
+                            mdf.append(Signal(t * index, t, name=f"s{index}"))
+                    path = mdf.save(Path(TestMDF.tempdir.name) / f"stack_{position}", overwrite=True)
+
+                names = [f"s{index}" for index in layout if index is not None]
+                expected = [
+                    (f"s{index}", f"stacked from channel group {index}") for index in layout if index is not None
+                ]
+                for files_nr in (1, 2):
+                    with self.subTest(version=version, position=position, files_nr=files_nr):
+                        with MDF.stack([path] * files_nr) as stacked:
+                            found = [
+                                (channel.name, group.channel_group.comment.split(" of ")[0])
+                                for group in stacked.groups
+                                for channel in group.channels
+                                if channel.name in names
+                            ]
+                        self.assertEqual(found, expected * files_nr)
 
     def test_resample_raster_0(self) -> None:
         sigs = [
@@ -829,6 +905,34 @@ class TestMDF(unittest.TestCase):
         df = DataFrame(target)
 
         self.assertTrue(df.equals(mdf.to_dataframe()))
+        mdf.close()
+
+    def test_iter_to_dataframe(self) -> None:
+        mdf = MDF()
+        mdf.append(Signal(samples=np.arange(10, dtype="f8"), timestamps=np.arange(10, 20, dtype="f8"), name="Signal"))
+
+        # the chunk size is estimated with 8 bytes per channel and master, so 64 bytes give 4 rows
+        for time_as_date in (False, True):
+            chunks = list(mdf.iter_to_dataframe(time_as_date=time_as_date, chunk_ram_size=64))
+            self.assertEqual(len(chunks), 3)
+            self.assertTrue(mdf.to_dataframe(time_as_date=time_as_date).equals(concat(chunks)))
+
+        mdf.close()
+
+    def test_to_dataframe_index_without_inplace(self) -> None:
+        mdf = MDF()
+        mdf.append(Signal(samples=np.arange(10, dtype="f8"), timestamps=np.arange(10, 20, dtype="f8"), name="Signal"))
+
+        # pandas 3.1 deprecates inplace=True (PDEP-8) and pandas 4 removes it
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message="The inplace keyword")
+            for time_as_date in (False, True):
+                df = mdf.to_dataframe(time_as_date=time_as_date)
+                chunks = list(mdf.iter_to_dataframe(time_as_date=time_as_date))
+                self.assertTrue(df.equals(concat(chunks)))
+                self.assertEqual(df.index.name, "timestamps")
+
+        self.assertEqual(mdf.to_dataframe().index.tolist(), np.arange(10, dtype="f8").tolist())
         mdf.close()
 
     def test_search(self) -> None:

@@ -25,6 +25,7 @@ from .utils import (
     get_fields,
     get_fmt_v3,
     get_text_v3,
+    lookup_keys,
     MdfException,
     NoRecordInfo,
     RecordInfo,
@@ -103,6 +104,8 @@ class ChannelKwargs(BlockKwargs, total=False):
     additional_byte_offset: int
     byte_order: int
     dtype: np.dtype[Any] | None
+    index: int
+    group: int
 
 
 class Channel:
@@ -196,6 +199,8 @@ class Channel:
         "display_names",
         "dtype",
         "id",
+        "index",
+        "group",
         "long_name_addr",
         "max_raw_value",
         "min_raw_value",
@@ -219,6 +224,7 @@ class Channel:
         self.conversion = self.source = None
         self.dtype: np.dtype[Any] | None = kwargs.get("dtype", None)
         self.record_info = NoRecordInfo
+        self.index = self.group = 0
 
         try:
             stream = kwargs["stream"]
@@ -1593,12 +1599,13 @@ address: {hex(self.address)}
         elif conversion_type == v23c.CONVERSION_TYPE_TABX:
             if not ignore_value2text_conversions:
                 nr = self.ref_param_nr
-                raw_vals = np.array([self[f"param_val_{i}"] for i in range(nr)])
+                keys = [self[f"param_val_{i}"] for i in range(nr)]
                 phys = np.array([self[f"text_{i}"] for i in range(nr)])
 
-                x = sorted(zip(raw_vals, phys, strict=False))
-                raw_vals = np.array([e[0] for e in x], dtype="<i8")
-                phys = np.array([e[1] for e in x])
+                # NaN keys never match a raw value and would break the sorted search
+                x = sorted(e for e in zip(keys, phys, strict=False) if e[0] == e[0])
+                raw_vals = lookup_keys([e[0] for e in x])
+                phys = np.array([e[1] for e in x]) if x else phys[:0]
 
                 default = b""
 
@@ -1705,6 +1712,9 @@ address: {hex(self.address)}
                 if P1 != P5:
                     new_values = new_values * (P1 / P5)
             else:
+                if X.dtype.kind in "iu" and (P1 or P4):
+                    # an integer square in numexpr can overflow before the float parameters apply
+                    X = X.astype("f8")
                 try:
                     new_values = evaluate(v23c.RAT_CONV_TEXT)
                 except TypeError:
@@ -3065,9 +3075,22 @@ class HeaderBlock:
         try:
             if self.block_len > v23c.HEADER_COMMON_SIZE:
                 if self.abs_time:
-                    timestamp = self.abs_time / 10**9
+                    # the time stamp is local time without DST, local time = UTC + UTC time offset
+                    timestamp = self.abs_time / 10**9 - self.tz_offset * 3600
 
-                    tz = timezone(timedelta(hours=self.tz_offset))
+                    # the date and time fields are local time with DST, their difference to the time stamp is the DST
+                    try:
+                        local_dt = datetime.strptime(
+                            "{} {}".format(self.date.decode("ascii"), self.time.decode("ascii")), "%d:%m:%Y %H:%M:%S"
+                        )
+                        diff = (local_dt - datetime(1970, 1, 1)).total_seconds() - self.abs_time // 10**9
+                        dst = round(diff / 3600)
+                        if abs(diff - dst * 3600) >= 60 or not -1 <= dst <= 1:
+                            dst = 0
+                    except ValueError:
+                        dst = 0
+
+                    tz = timezone(timedelta(hours=self.tz_offset + dst))
 
                     try:
                         timestamp_dt = datetime.fromtimestamp(timestamp, tz)
@@ -3105,8 +3128,10 @@ class HeaderBlock:
             offset = timestamp.tzinfo.utcoffset(timestamp)
             if offset is None:
                 raise ValueError("utcoffset is None")
+            # the UTC time offset excludes DST, the date and time fields include it
+            offset -= timestamp.tzinfo.dst(timestamp) or timedelta(0)
             self.tz_offset = int(offset.total_seconds() / 3600)
-            self.abs_time = int(timestamp.timestamp() * 10**9)
+            self.abs_time = int((timestamp.timestamp() + self.tz_offset * 3600) * 10**9)
 
     def start_time_string(self) -> str:
         tzinfo = self.start_time.tzinfo
@@ -3140,7 +3165,13 @@ class HeaderBlock:
         if self.block_len > v23c.HEADER_COMMON_SIZE:
             if self.abs_time:
                 tz_offset_sign = "-" if self.tz_offset < 0 else "+"
-                tz_information = f"[GMT{tz_offset_sign}{abs(self.tz_offset):.2f} DST+{0:.2f}h]"
+                dst_offset = int(offset.total_seconds() / 3600) - self.tz_offset
+                if not -1 <= dst_offset <= 1:
+                    dst_offset = 0
+                dst_offset_sign = "-" if dst_offset < 0 else "+"
+                tz_information = (
+                    f"[GMT{tz_offset_sign}{abs(self.tz_offset):.2f} DST{dst_offset_sign}{abs(dst_offset):.2f}h]"
+                )
 
         start_time = f"local time = {self.start_time.strftime('%d-%b-%Y %H:%M:%S + %fu')} {tz_information}"
         return start_time

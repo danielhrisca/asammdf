@@ -122,3 +122,34 @@ class TestTabularChannelAlignment(TestCase):
         self.assertEqual(list(storage.df["timestamps"]), [2, 4])
         table.set_timestamp(4)
         self.assertEqual(table.tree.dataView.currentIndex().row(), 1)
+
+    def test_sparse_identifier_keeps_integer_type_in_cell_cache(self):
+        ids = pd.array([0x123, None, 0x124], dtype="UInt32")
+        table = self.make_table(pd.DataFrame({"Frame.ID": ids}, index=[1.0, 2.0, 3.0]))
+        storage = table.tree.pgdf
+        ix = storage.df.columns.get_loc("Frame.ID")
+        cell, name = storage.cell_and_column_name(0, ix)
+        self.assertEqual(name, "Frame.ID")
+        self.assertIsInstance(cell, np.uint32)
+        self.assertEqual(cell, 0x123)
+        self.assertTrue(pd.isna(storage.cell_and_column_name(1, ix)[0]))
+        table.add_new_channels(pd.DataFrame({"added": [8]}, index=[4.0]))
+        self.assertIsInstance(storage.cell_and_column_name(0, ix)[0], np.uint32)
+        self.assertTrue(pd.isna(storage.cell_and_column_name(3, ix)[0]))
+
+    def test_unfiltered_date_toggle_and_cursor_on_sorted_rows(self):
+        table = self.make_table(pd.DataFrame({"original": [30, 10, 20]}, index=[1.0, 2.0, 3.0]))
+        storage = table.tree.pgdf
+        storage.sort_column(storage.df.columns.get_loc("original"), "Asc")
+        table.time_as_date.setCheckState(QtCore.Qt.CheckState.Checked)
+        for row, stamp in enumerate([2, 3, 1]):
+            self.assertEqual(storage.cell_and_column_name(row, 0)[0], table.start + pd.Timedelta(seconds=stamp))
+
+        table.add_new_channels(pd.DataFrame({"added": [40, 50]}, index=[0.0, 4.0]))
+        table.set_timestamp(1)
+        row = table.tree.dataView.currentIndex().row()
+        self.assertEqual(storage.df.iloc[row]["original"], 30)
+        self.assertEqual(table._original_ts_series.loc[storage.df.index[row]], 1.0)
+        table.time_as_date.setCheckState(QtCore.Qt.CheckState.Unchecked)
+        for row, stamp in enumerate([2, 3, 1, 0, 4]):
+            self.assertEqual(storage.cell_and_column_name(row, 0)[0], stamp)

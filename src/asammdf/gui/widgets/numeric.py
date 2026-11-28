@@ -1,4 +1,5 @@
 import bisect
+from datetime import datetime, tzinfo
 from functools import partial
 import json
 import os
@@ -13,6 +14,7 @@ from numpy import searchsorted
 import pyqtgraph.functions as fn
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from asammdf.blocks import v4_constants as v4c
 from asammdf.gui import utils
 from asammdf.gui.dialogs.range_editor import RangeEditor
 from asammdf.gui.utils import (
@@ -600,6 +602,24 @@ class TableModel(QtCore.QAbstractTableModel):
                     return cell
                 elif isinstance(cell, (np.ndarray, np.record, np.recarray)):
                     return str(cell[0])
+                elif isinstance(cell, (np.void)):
+                    if set(cell.dtype.names) == set(v4c.CANOPEN_DATE_FIELDS):
+                        date = datetime(
+                            year=2000 + int(cell['year']),
+                            month=cell['month'],
+                            day=cell['day'],
+                            hour=cell['hour'],
+                            minute=cell['min'],
+                            second=int(cell['ms'])//1000,
+                            microsecond=(int(cell['ms']) % 1000) * 1000,
+                        )
+                        summer = "Summer time" if cell['summer_time'] else "Standard time"
+                        return f'{date} - {summer}'
+                    elif set(cell.dtype.names) == set(v4c.CANOPEN_TIME_FIELDS):
+                        return f"{cell['days']} days {cell['ms']} ms since 1984-01-01"
+                    else:
+                        return str(cell)
+
                 else:
                     if np.isnan(cell):
                         return "NaN"
@@ -667,40 +687,18 @@ class TableModel(QtCore.QAbstractTableModel):
             case QtCore.Qt.ItemDataRole.DecorationRole:
                 if col == 0:
                     if not signal.exists:
-                        icon = utils.ERROR_ICON
-                        if icon is None:
-                            utils.ERROR_ICON = QtGui.QIcon()
-                            utils.ERROR_ICON.addPixmap(
-                                QtGui.QPixmap(":/error.png"),
-                                QtGui.QIcon.Mode.Normal,
-                                QtGui.QIcon.State.Off,
-                            )
-
-                            utils.NO_ERROR_ICON = QtGui.QIcon()
-
-                            icon = utils.ERROR_ICON
+                        icon = utils.StaticIcons.icon("error")
                     else:
-                        icon = utils.NO_ERROR_ICON
-                        if icon is None:
-                            utils.ERROR_ICON = QtGui.QIcon()
-                            utils.ERROR_ICON.addPixmap(
-                                QtGui.QPixmap(":/error.png"),
-                                QtGui.QIcon.Mode.Normal,
-                                QtGui.QIcon.State.Off,
-                            )
-
-                            utils.NO_ERROR_ICON = QtGui.QIcon()
-
-                            icon = utils.NO_ERROR_ICON
+                        icon = utils.StaticIcons.icon("no_error")
 
                     return icon
 
                 elif col in (1, 2):
                     has_ranges = bool(self.view.ranges.get(signal.entry, False))
                     if has_ranges:
-                        icon = utils.RANGE_INDICATOR_ICON
+                        icon = utils.StaticIcons.icon("range_indicator")
                     else:
-                        icon = utils.NO_ERROR_ICON
+                        icon = utils.StaticIcons.icon("no_error")
 
                     return icon
 
@@ -1442,27 +1440,6 @@ class Numeric(Ui_NumericDisplay, QtWidgets.QWidget):
         *args,
         **kwargs,
     ):
-        if utils.RANGE_INDICATOR_ICON is None:
-            utils.RANGE_INDICATOR_ICON = QtGui.QIcon()
-            utils.RANGE_INDICATOR_ICON.addPixmap(
-                QtGui.QPixmap(":/paint.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off
-            )
-
-            utils.NO_ICON = QtGui.QIcon()
-            utils.NO_ERROR_ICON = QtGui.QIcon()
-
-            utils.COMPUTED_ICON = QtGui.QIcon()
-            utils.COMPUTED_ICON.addPixmap(
-                QtGui.QPixmap(":/computation.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off
-            )
-
-            utils.USER_EDITED_ICON = QtGui.QIcon()
-            utils.USER_EDITED_ICON.addPixmap(
-                QtGui.QPixmap(":/edit.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off
-            )
-
-            utils.ERROR_ICON = QtGui.QIcon()
-            utils.ERROR_ICON.addPixmap(QtGui.QPixmap(":/error.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
 
         super().__init__(*args, **kwargs)
         self.setupUi(self)

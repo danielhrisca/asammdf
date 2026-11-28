@@ -143,18 +143,12 @@ class DataFrameStorage:
     def __init__(self, df, tabular):
         super().__init__()
 
+        self._df = df
+        self._df_columns = {}
         self.df = df
         self.df_unfiltered = df
         self.tabular = tabular
 
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "ignore",
-                message="Pandas doesn't allow columns to be created via a new attribute name.*",
-                category=UserWarning,
-            )
-            # code that triggers the warning
-            self.df.cached_size = df.shape
 
         self.sorted_column_name = None
         self.sorted_index_level = None
@@ -168,6 +162,40 @@ class DataFrameStorage:
 
         self.data_changed()
 
+    @property
+    def df(self):
+        return self._df
+
+    @df.setter
+    def df(self, dataframe):
+        self._df = dataframe
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message="Pandas doesn't allow columns to be created via a new attribute name.*",
+                category=UserWarning,
+            )
+        self._df.cached_size = dataframe.shape
+        self._df.cached_names = list(dataframe.columns)
+
+        self._df_columns = {
+            name: (
+                self._df[name].array
+                if isinstance(self._df[name].dtype, pd.api.extensions.ExtensionDtype)
+                and pd.api.types.is_integer_dtype(self._df[name].dtype)
+                else self._df[name].to_numpy()
+            )
+            for name in self._df.cached_names
+        }
+
+    def cell_and_column_name(self, row, column):
+
+        name = self._df.cached_names[column]
+
+        cell = self._df_columns[name][row]      
+
+        return cell, name 
+        
     @property
     def sorted_column_ix(self):
         try:
@@ -257,7 +285,7 @@ class DataFrameStorage:
             self.sorted_index_level = None
             self.sort_state = "None"
 
-        self.sorted_column = None
+        self.sorted_column_name = None
         self.tabular.apply_filters()
 
     def change_column_type(self, ix: int, type):
@@ -313,9 +341,7 @@ class DataTableModel(QtCore.QAbstractTableModel):
         row = index.row()
         col = index.column()
 
-        cell = self.pgdf.df.iloc[row, col]
-
-        name = self.pgdf.df_unfiltered.columns[col]
+        cell, name = self.pgdf.cell_and_column_name(row, col)
 
         if role == QtCore.Qt.ItemDataRole.DisplayRole:
             # Need to check type since a cell might contain a list or Series, then .isna returns a Series not a bool
@@ -1375,13 +1401,11 @@ class TabularBase(Ui_TabularDisplay, QtWidgets.QWidget):
                     new_df.drop(columns=to_drop, inplace=True)
                 self.query.setText(" ".join(filters))
                 new_df.rename(columns=original_names, inplace=True)
-                new_df.cached_size = new_df.shape
                 self.tree.pgdf.df = new_df
                 self.tree.pgdf.data_changed()
         else:
             self.query.setText("")
             df.rename(columns=original_names, inplace=True)
-            df.cached_size = df.shape
             self.tree.pgdf.df = df
             self.tree.pgdf.data_changed()
 
@@ -1447,7 +1471,6 @@ class TabularBase(Ui_TabularDisplay, QtWidgets.QWidget):
             df = df.sort_index(ascending=storage.sort_state == "Asc")
         elif storage.sorted_column_name is not None:
             df = df.sort_values(storage.sorted_column_name, ascending=storage.sort_state == "Asc", kind="mergesort")
-        df.cached_size = df.shape
         storage.df_unfiltered = storage.df = df
         self.ranges = ranges
 
@@ -1497,7 +1520,9 @@ class TabularBase(Ui_TabularDisplay, QtWidgets.QWidget):
                 else:
                     filter.validate_target()
 
-            delta = pd.to_timedelta(self.tree.pgdf.df_unfiltered["timestamps"], unit="s")
+            delta = pd.to_timedelta(
+                self._original_ts_series.reindex(self.tree.pgdf.df_unfiltered.index), unit="s"
+            )
 
             timestamps = self.start + delta
             self.tree.pgdf.df_unfiltered["timestamps"] = timestamps
@@ -1514,8 +1539,10 @@ class TabularBase(Ui_TabularDisplay, QtWidgets.QWidget):
 
         if self.query.toPlainText():
             self.apply_filters()
-
-        self.tree.pgdf.data_changed()
+        else:
+            # Refresh cached cells without applying unsubmitted filter rules.
+            self.tree.pgdf.df = self.tree.pgdf.df_unfiltered
+            self.tree.pgdf.data_changed()
         self.tree.auto_size_column(0)
 
     def remove_prefix_changed(self, state):
@@ -1664,13 +1691,15 @@ class TabularBase(Ui_TabularDisplay, QtWidgets.QWidget):
         if not len(self._filtered_ts_series):
             return
 
-        if not (self._filtered_ts_series.iloc[0] <= stamp <= self._filtered_ts_series.iloc[-1]):
+        timestamps = self._filtered_ts_series
+        if not timestamps.is_monotonic_increasing:
+            timestamps = timestamps.sort_values(kind="stable")
+        if not (timestamps.iloc[0] <= stamp <= timestamps.iloc[-1]):
             return
 
-        idx = self._filtered_ts_series.searchsorted(stamp, side="right") - 1
-        idx = max(idx, 0)
-
-        self.tree.dataView.selectRow(idx)
+        idx = max(timestamps.searchsorted(stamp, side="right") - 1, 0)
+        row = self.tree.pgdf.df.index.get_loc(timestamps.index[idx])
+        self.tree.dataView.selectRow(row)
 
     def edit_ranges(self, index, name):
         if index >= 0:

@@ -17,6 +17,7 @@ from .utils import (
     DataBlockInfo,
     MdfException,
     SignalDataBlockInfo,
+    ChannelsStore,
 )
 
 logger = logging.getLogger("asammdf")
@@ -50,7 +51,7 @@ _ST = TypeVar("_ST", list[int], list[int] | list[tuple[int, int]] | np.dtype[Any
 class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
     __slots__ = (
         "_data_blocks",
-        "channel_dependencies",
+        "_channel_dependencies",
         "channel_group",
         "channels",
         "data_group",
@@ -66,36 +67,109 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         "trigger",
         "uses_ld",
         "uuid",
+        "_version",
     )
 
-    def __init__(self, data_group: _DG) -> None:
+    def __init__(self, data_group: _DG, index: int = 0, version=4) -> None:
         self.data_group: _DG = data_group
         self.channel_group: _CG
-        self.channels: list[_CN] = []
-        self.channel_dependencies: list[_CD | None] = []
+        self.channels: ChannelsStore = ChannelsStore(index)
+        self._channel_dependencies = []
         self.record: list[tuple[np.dtype[Any], int, int, int] | None] | None = None
         self.record_size: dict[int, int] = {}
         self.trigger: v3b.TriggerBlock | None = None
         self.sorted: bool
         self.string_dtypes: list[np.dtype[np.bytes_]] = []
-        self._data_blocks: list[DataBlockInfo] | Iterator[DataBlockInfo] | tuple[DataBlockInfo]= []
+        self._data_blocks: list[DataBlockInfo] | Iterator[DataBlockInfo] | tuple[DataBlockInfo] | Exception = []
         self.signal_types: _ST
         self.single_channel_dtype: DTypeLike | None = None
         self.uses_ld = False
         self.read_split_count = 0
         self.uuid = ""
         self.data_location: int
-        self.index = 0
+        self.index = index
+        self._version = version
+
+    def adjust_cycles(self, cycles):
+        channel_group = self.channel_group
+
+        if self.uses_ld:
+            record_size = channel_group.samples_byte_nr
+            invalidation_size = channel_group.invalidation_bytes_nr
+        else:
+            record_size = channel_group.samples_byte_nr + channel_group.invalidation_bytes_nr
+            invalidation_size = 0
+
+        current_cycles = channel_group.cycles_nr
+
+        if cycles < current_cycles:
+
+            channel_group.cycles_nr = cycles
+            delta = record_size * (current_cycles - cycles)
+            inval_delta = invalidation_size * (current_cycles - cycles)
+
+            for block in self.data_blocks[::-1]:
+
+                if block.block_limit is not None:
+                    size = block.original_size - block.block_limit
+                else:
+                    size = block.original_size
+
+                if size <= delta:
+                    block.block_limit = 0
+                    delta -= size
+
+                else:
+                    block.block_limit = size - delta
+                    delta = 0
+
+                if inval_block := block.invalidation_block:
+                    if inval_block.block_limit is not None:
+                        size = inval_block.original_size - inval_block.block_limit
+                    else:
+                        size = inval_block.original_size
+    
+                    if size <= inval_delta:
+                        inval_block.block_limit = 0
+                        inval_delta -= size
+    
+                    else:
+                        inval_block.block_limit = size - inval_delta
+                        inval_delta = 0
+
+                if delta <= 0:
+                    break
 
     @property
     def data_blocks(self):
         if not isinstance(self._data_blocks, list):
-            self._data_blocks = list(self._data_blocks)
+            if isinstance(self._data_blocks, Exception):
+                raise self._data_blocks.with_traceback(None)
+            try:
+                self._data_blocks = list(self._data_blocks)
+            except Exception as exc:
+                # the generator is exhausted now, so keep the error for the next access
+                self._data_blocks = exc
+                raise
         return self._data_blocks
 
     @data_blocks.setter
     def data_blocks(self, info: list[DataBlockInfo] | Iterator[DataBlockInfo] | tuple[DataBlockInfo]) -> None:
         self._data_blocks = info
+
+    @property
+    def channel_dependencies(self):
+        if self._version< 4:
+            return self._channel_dependencies
+        else:
+            raise Exception("Group.channel_dependencies is not available for MDF >= 4.0")
+
+    @channel_dependencies.setter
+    def channel_dependencies(self, vals):
+        if self._version< 4:
+            self._channel_dependencies = vals
+        else:
+            raise Exception("Group.channel_dependencies is not available for MDF >= 4.0")
 
     def __contains__(self, item: str) -> bool:
         return hasattr(self, item)
@@ -106,7 +180,6 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         else:
             self._data_blocks = []
         self.channels.clear()
-        self.channel_dependencies.clear()
 
     def get_data_blocks(self) -> Iterator[DataBlockInfo]:
         yield from self.data_blocks

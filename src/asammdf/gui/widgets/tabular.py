@@ -36,7 +36,7 @@ class Tabular(TabularBase):
 
             if ranges is not None:
                 ranges["timestamps"] = []
-            signals.set_index(index, inplace=True)
+            signals.index = index
             signals = self._format_channel_values(signals.drop(columns="Index"))
             self.signals_descr.update(dict.fromkeys(signals.columns, 0))
 
