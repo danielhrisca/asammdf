@@ -3284,14 +3284,16 @@ class MDF4(MDF_Common[Group]):
                 fields.append((offsets, 8))
 
             # the limits belong to the first channel of the signal, not to its members or axes
-            if signal.limits is not None:
+            if signal.limits is not None or signal.extended_limits is not None:
                 ch = gp_channels[channel_index]
-                ch.lower_limit, ch.upper_limit = signal.limits
-                ch.flags |= v4c.FLAG_CN_LIMIT_RANGE
-            if signal.extended_limits is not None:
-                ch = gp_channels[channel_index]
-                ch.lower_ext_limit, ch.upper_ext_limit = signal.extended_limits
-                ch.flags |= v4c.FLAG_CN_EXTENDED_LIMIT_RANGE
+                # text without a conversion has no limits (value to text converted samples)
+                if ch.data_type not in v4c.STRING_TYPES or ch.conversion is not None:
+                    if signal.limits is not None:
+                        ch.lower_limit, ch.upper_limit = signal.limits
+                        ch.flags |= v4c.FLAG_CN_LIMIT_RANGE
+                    if signal.extended_limits is not None:
+                        ch.lower_ext_limit, ch.upper_ext_limit = signal.extended_limits
+                        ch.flags |= v4c.FLAG_CN_EXTENDED_LIMIT_RANGE
 
         if invalidation_bytes_nr:
             unknown_origin = typing.cast(list[InvalidationArray], inval_bits.pop(InvalidationArray.ORIGIN_UNKNOWN))
