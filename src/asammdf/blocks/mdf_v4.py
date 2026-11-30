@@ -2481,6 +2481,7 @@ class MDF4(MDF_Common[Group]):
             names = sig_dtype.names
             name = signal.name
             dt_fields = samples.dtype.fields
+            channel_index = gp_channels.index
 
             if names is None:
                 if supports_virtual_channels and sig.flags & sig.Flags.virtual:
@@ -3281,6 +3282,16 @@ class MDF4(MDF_Common[Group]):
                     offsets = np.ascontiguousarray(offsets)
 
                 fields.append((offsets, 8))
+
+            # the limits belong to the first channel of the signal, not to its members or axes
+            if signal.limits is not None:
+                ch = gp_channels[channel_index]
+                ch.lower_limit, ch.upper_limit = signal.limits
+                ch.flags |= v4c.FLAG_CN_LIMIT_RANGE
+            if signal.extended_limits is not None:
+                ch = gp_channels[channel_index]
+                ch.lower_ext_limit, ch.upper_ext_limit = signal.extended_limits
+                ch.flags |= v4c.FLAG_CN_EXTENDED_LIMIT_RANGE
 
         if invalidation_bytes_nr:
             unknown_origin = typing.cast(list[InvalidationArray], inval_bits.pop(InvalidationArray.ORIGIN_UNKNOWN))
@@ -6683,6 +6694,14 @@ class MDF4(MDF_Common[Group]):
                     encoding=encoding,
                     group_index=gp_nr,
                     channel_index=ch_nr,
+                    limits=(
+                        (channel.lower_limit, channel.upper_limit) if channel.flags & v4c.FLAG_CN_LIMIT_RANGE else None
+                    ),
+                    extended_limits=(
+                        (channel.lower_ext_limit, channel.upper_ext_limit)
+                        if channel.flags & v4c.FLAG_CN_EXTENDED_LIMIT_RANGE
+                        else None
+                    ),
                 )
             except:
                 debug_channel(self, grp, channel, dependency_list)

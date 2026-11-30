@@ -122,6 +122,12 @@ class Signal:  # noqa: PLW1641
         Encoding for string signals.
     flags : int, optional
         Flags for user-defined attributes and stream sync.
+    limits : tuple, optional
+        Lower and upper limit of the channel from MDF version 4, None if the
+        channel has no valid limits.
+    extended_limits : tuple, optional
+        Lower and upper extended limit of the channel from MDF version 4, None
+        if the channel has no valid extended limits.
 
     """
 
@@ -147,6 +153,8 @@ class Signal:  # noqa: PLW1641
         flags: int = Flags.no_flags,
         virtual_conversion: dict[str, object] | ChannelConversionType | None = None,
         virtual_master_conversion: dict[str, object] | ChannelConversionType | None = None,
+        limits: tuple[float, float] | None = None,
+        extended_limits: tuple[float, float] | None = None,
         **kwargs,
     ) -> None:
         if "raw" in kwargs:
@@ -206,6 +214,8 @@ class Signal:  # noqa: PLW1641
             self.encoding = encoding
             self.group_index = group_index
             self.channel_index = channel_index
+            self.limits = limits
+            self.extended_limits = extended_limits
             self._invalidation_bits = InvalidationArray(invalidation_bits) if invalidation_bits is not None else None
 
             self.source: Source | None
@@ -1031,7 +1041,8 @@ class Signal:  # noqa: PLW1641
             samples=s,
             timestamps=time,
             invalidation_bits=invalidation_bits,
-            **self.invariable_attributes(conversion=conversion),
+            # the limits of the source channel do not hold for the computed values
+            **self.invariable_attributes(conversion=conversion, limits=None, extended_limits=None),
         )
 
     def __pos__(self) -> "Signal":
@@ -1042,7 +1053,7 @@ class Signal:  # noqa: PLW1641
             np.negative(self.samples),
             self.timestamps,
             invalidation_bits=self.invalidation_bits,
-            **self.invariable_attributes(),
+            **self.invariable_attributes(limits=None, extended_limits=None),
         )
 
     def __round__(self, n: int) -> "Signal":
@@ -1116,7 +1127,12 @@ class Signal:  # noqa: PLW1641
     def __invert__(self) -> "Signal":
         s = ~self.samples
         time = self.timestamps
-        return Signal(s, time, invalidation_bits=self.invalidation_bits, **self.invariable_attributes())
+        return Signal(
+            s,
+            time,
+            invalidation_bits=self.invalidation_bits,
+            **self.invariable_attributes(limits=None, extended_limits=None),
+        )
 
     def __lshift__(self, other: Union["Signal", NDArray[Any], float] | None) -> "Signal":
         return self.__apply_func(other, "__lshift__")
@@ -1156,7 +1172,7 @@ class Signal:  # noqa: PLW1641
             np.fabs(self.samples),
             self.timestamps,
             invalidation_bits=self.invalidation_bits,
-            **self.invariable_attributes(),
+            **self.invariable_attributes(limits=None, extended_limits=None),
         )
 
     @overload
@@ -1320,6 +1336,8 @@ class Signal:  # noqa: PLW1641
             "flags": self.flags,
             "virtual_conversion": self.virtual_conversion,
             "virtual_master_conversion": self.virtual_master_conversion,
+            "limits": self.limits,
+            "extended_limits": self.extended_limits,
         }
         attrs.update(kwargs)
         for attr in dropped_attributes:
