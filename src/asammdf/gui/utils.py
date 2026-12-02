@@ -1256,14 +1256,14 @@ def generate_python_variables(definition: str, in_globals: dict | None = None) -
         else:
 
             if has_imports:
-            trace = "Cannot use import statements in the definition"
-        else:
-            _globals = in_globals or generate_python_function_globals()
+                trace = "Cannot use import statements in the definition"
+            else:
+                _globals = in_globals or generate_python_function_globals()
 
-            try:
-                exec(definition, _globals)
-            except:
-                trace = format_exc()
+                try:
+                    exec(definition, _globals)
+                except:
+                    trace = format_exc()
 
     return trace
 

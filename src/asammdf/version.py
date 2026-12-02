@@ -1,3 +1,3 @@
 """asammdf version module"""
 
-__version__ = "8.8.34"
+__version__ = "8.8.35"
