@@ -4878,6 +4878,14 @@ class MDF:
                     encoding=None,
                     group_index=group_index,
                     channel_index=ch_index,
+                    limits=(
+                        (channel.lower_limit, channel.upper_limit) if channel.flags & v4c.FLAG_CN_LIMIT_RANGE else None
+                    ),
+                    extended_limits=(
+                        (channel.lower_ext_limit, channel.upper_ext_limit)
+                        if channel.flags & v4c.FLAG_CN_EXTENDED_LIMIT_RANGE
+                        else None
+                    ),
                 )
 
         indexes = []
