@@ -708,9 +708,9 @@ class MDF3(MDF_Common[Group]):
                         continue
 
                     if self._remove_source_from_channel_names:
-                        new_ch.name = new_ch.name.split("\\", 1)[0]
+                        new_ch.name = new_ch.name.split("\\", 1)[-1]
                         new_ch.display_names = {
-                            _name.split("\\", 1)[0]: val for _name, val in new_ch.display_names.items()
+                            _name.split("\\", 1)[-1]: val for _name, val in new_ch.display_names.items()
                         }
 
                     # check if it has channel dependencies

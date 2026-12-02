@@ -872,9 +872,9 @@ class MDF4(MDF_Common[Group]):
                     channel.display_names[path_name] = "source_path"
 
             if self._remove_source_from_channel_names:
-                channel.name = channel.name.split(path_separator, 1)[0]
+                channel.name = channel.name.split(path_separator, 1)[-1]
                 channel.display_names = {
-                    _name.split(path_separator, 1)[0]: val for _name, val in channel.display_names.items()
+                    _name.split(path_separator, 1)[-1]: val for _name, val in channel.display_names.items()
                 }
 
             entry = channels.add(channel, primary=primary)
