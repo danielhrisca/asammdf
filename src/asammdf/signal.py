@@ -37,9 +37,10 @@ ORIGIN_UNKNOWN = (-1, -1)
 
 
 def has_conversion(dtype: np.dtype[Any]) -> bool:
+    dtype = dtype.base
     if dtype.fields:
         return any(has_conversion(dt) for dt, *_ in dtype.fields.values())
-    return bool(dtype.base.metadata and dtype.base.metadata.get("conversion"))
+    return bool(dtype.metadata and dtype.metadata.get("conversion"))
 
 
 def convert(arr: NDArray[Any], ignore_value2text_conversions: bool = False) -> NDArray[Any]:
@@ -52,17 +53,22 @@ def convert(arr: NDArray[Any], ignore_value2text_conversions: bool = False) -> N
         for name in fields:
             converted = convert(arr[name], ignore_value2text_conversions=ignore_value2text_conversions)
             arrays.append(converted)
-            types.append((name, converted.dtype, converted.shape[1:]))
+            types.append((name, converted.dtype, converted.shape[arr.ndim :]))
 
-        res: NDArray[Any] = np.rec.fromarrays(arrays, dtype=types)
-        res = res.view(np.lib.format.drop_metadata(res.dtype))
+        # keep the shape of structure arrays, each field is filled with its converted values
+        res: NDArray[Any] = np.empty(arr.shape, dtype=np.lib.format.drop_metadata(np.dtype(types))).view(np.recarray)
+        for name, converted in zip(fields, arrays, strict=True):
+            res[name] = converted
 
     else:
         dtype = arr.dtype
         if (metadata := dtype.base.metadata) and "conversion" in metadata:
             conversion = metadata["conversion"]
             if conversion:
-                res = conversion.convert(arr, ignore_value2text_conversions=ignore_value2text_conversions)
+                # conversions expect one value per record, so members of structure arrays are converted flat
+                res = conversion.convert(arr.reshape(-1), ignore_value2text_conversions=ignore_value2text_conversions)
+                if res.ndim:
+                    res = res.reshape(arr.shape + res.shape[1:])
             else:
                 res = arr
         else:

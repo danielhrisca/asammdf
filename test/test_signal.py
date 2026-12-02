@@ -4,10 +4,28 @@ import unittest
 import numpy as np
 
 from asammdf import Signal
+from asammdf.blocks.conversion_utils import from_dict
 from asammdf.blocks.utils import MdfException
+from asammdf.signal import convert
 
 
 class TestSignal(unittest.TestCase):
+    def test_convert_structure_array_members(self) -> None:
+        # each record holds two objects whose state has a value to text conversion
+        text = from_dict({"val_0": 0, "text_0": b"Off", "val_1": 1, "text_1": b"On"})
+        state = np.dtype(np.uint8, metadata={"conversion": text})
+        samples = np.zeros(3, dtype=[("objects", [("state", state)], (2,))])
+        samples["objects"]["state"] = [[0, 1], [1, 1], [0, 0]]
+
+        converted = convert(samples)["objects"]
+
+        self.assertEqual(converted.shape, (3, 2))
+        self.assertEqual(converted["state"].tolist(), [[b"Off", b"On"], [b"On", b"On"], [b"Off", b"Off"]])
+
+        from asammdf.signal import has_conversion
+
+        self.assertTrue(has_conversion(samples.dtype))
+
     def test_init_empty(self) -> None:
         s = Signal([], [], name="s")
         self.assertEqual(len(s), 0)
