@@ -2367,25 +2367,21 @@ class MDF4(MDF_Common[Group]):
         gp.channel_group.acq_name = acq_name
         gp.channel_group.acq_source = source_block
         gp.channel_group.comment = comment
-        inval_bits: dict[tuple[int, int], list[InvalidationArray] | InvalidationArray] = {
-            InvalidationArray.ORIGIN_UNKNOWN: []
-        }
-
+        
         if any(sig.invalidation_bits is not None for sig in signals):
-            invalidation_bytes_nr = 1
-            gp.channel_group.invalidation_bytes_nr = invalidation_bytes_nr
+            inval_bits: dict[tuple[int, int], list[InvalidationArray] | InvalidationArray] | None = {
+                InvalidationArray.ORIGIN_UNKNOWN: []
+            }
+            gp.channel_group.invalidation_bytes_nr = 1
 
         else:
-            invalidation_bytes_nr = 0
+            inval_bits = None
 
         self.groups.append(gp)
 
         fields: list[tuple[bytes | NDArray[Any], int]] = []
 
         offset = 0
-
-        defined_texts: dict[str, int] = {}
-        si_map = self._si_map
 
         # setup all blocks related to the time master channel
 
@@ -2410,6 +2406,8 @@ class MDF4(MDF_Common[Group]):
                     time_unit = "m"
                 case 4:
                     time_unit = "index"
+                case _:
+                    time_unit = "s"
         else:
             time_name, sync_type = "time", v4c.SYNC_TYPE_TIME
             time_unit = "s"
@@ -2480,7 +2478,6 @@ class MDF4(MDF_Common[Group]):
             samples = sig.samples
             if (
                 samples.ndim > 1
-                and samples.size > len(samples)
                 and samples.dtype.kind in "iufc"
                 and samples.dtype != np.uint8
             ):
@@ -2489,6 +2486,7 @@ class MDF4(MDF_Common[Group]):
                 samples = np.rec.fromarrays([samples], dtype=[(signal.name, samples.dtype, samples.shape[1:])])
                 signal = sig = copy(signal)
                 signal.samples = samples
+                
             sig_dtype = samples.dtype
             sig_shape = samples.shape
             names = sig_dtype.names
@@ -2513,197 +2511,7 @@ class MDF4(MDF_Common[Group]):
 
             # first add the signals in the simple signal list
             if sig_type == v4c.SIGNAL_TYPE_SCALAR:
-                # compute additional byte offset for large records size
-                s_type, s_size = fmt_to_datatype_v4(sig_dtype, sig_shape)
-
-                if (s_type, s_size) == (v4c.DATA_TYPE_BYTEARRAY, 0):
-                    offsets = typing.cast(NDArray[np.uint64], arange(len(samples), dtype=uint64) * (sig_shape[1] + 4))
-
-                    values = [
-                        full(len(samples), sig_shape[1], dtype=uint32),
-                        samples,
-                    ]
-
-                    types_ = [("o", uint32), ("s", sig_dtype, sig_shape[1:])]
-
-                    records = np.rec.fromarrays(values, dtype=types_)
-
-                    byte_size = 8
-                    cn_kwargs = {
-                        "channel_type": v4c.CHANNEL_TYPE_VLSD,
-                        "bit_count": 64,
-                        "byte_offset": offset,
-                        "bit_offset": 0,
-                        "data_type": s_type,
-                        "flags": 0,
-                        "dtype": np.dtype("<u8"),
-                    }
-
-                    if invalidation_bytes_nr and signal.invalidation_bits is not None:
-                        if (origin := signal.invalidation_bits.origin) == InvalidationArray.ORIGIN_UNKNOWN:
-                            invalidation_arrays = typing.cast(list[InvalidationArray], inval_bits[origin])
-                            invalidation_arrays.append(signal.invalidation_bits)
-                        else:
-                            inval_bits[origin] = signal.invalidation_bits
-                        cn_kwargs["flags"] = v4c.FLAG_CN_INVALIDATION_PRESENT
-                        cn_kwargs["pos_invalidation_bit"] = origin[1]
-
-                    ch = Channel(**cn_kwargs)
-                    ch.name = name
-                    ch.unit = signal.unit
-                    ch.comment = signal.comment
-                    ch.display_names = signal.display_names
-                    data_size = len(records) * records.itemsize
-                    if data_size:
-                        data_addr = tell()
-                        info = SignalDataBlockInfo(
-                            address=data_addr,
-                            compressed_size=data_size,
-                            original_size=data_size,
-                            location=v4c.LOCATION_TEMPORARY_FILE,
-                        )
-                        ch.signal_data = [info]
-                        records.tofile(file)
-
-                    # conversions for channel
-                    conversion = conversion_transfer(signal.conversion, version=4)
-                    ch.conversion = conversion
-
-                    # source for channel
-                    source = signal.source
-                    if source:
-                        if source in si_map:
-                            ch.source = si_map[source]
-                        else:
-                            new_source = SourceInformation(source_type=source.source_type, bus_type=source.bus_type)
-                            new_source.name = source.name
-                            new_source.path = source.path
-                            new_source.comment = source.comment
-
-                            si_map[source] = new_source
-
-                            ch.source = new_source
-
-                    entry = gp_channels.add(ch)
-
-                    gp_sig_types.append((sig_type, 8))
-
-                    offset += byte_size
-
-                    self.channels_db.add(name, entry)
-                    for _name in ch.display_names:
-                        self.channels_db.add(_name, entry)
-
-                    if not offsets.flags["C_CONTIGUOUS"]:
-                        offsets = np.ascontiguousarray(offsets)
-                    fields.append((offsets, 8))
-
-                else:
-                    byte_size = s_size // 8 or 1
-
-                    gp_sig_types.append((sig_type, byte_size))
-
-                    if sig_dtype.kind == "u" and 0 < signal.bit_count <= 4:
-                        s_size = signal.bit_count
-
-                    if signal.flags & signal.Flags.stream_sync:
-                        channel_type = v4c.CHANNEL_TYPE_SYNC
-                        if signal.attachment:
-                            at_data, at_name, hash_sum, *_ = typing.cast(tuple[bytes, Path, bytes], signal.attachment)
-                            attachment_index = self.attach(
-                                at_data,
-                                at_name,
-                                hash_sum,
-                                mime="video/avi",
-                                embedded=False,
-                            )
-                            attachment = attachment_index
-                        else:
-                            attachment = None
-
-                        sync_type = v4c.SYNC_TYPE_TIME
-                    else:
-                        channel_type = v4c.CHANNEL_TYPE_VALUE
-                        sync_type = v4c.SYNC_TYPE_NONE
-
-                        match signal.attachment:
-                            case at_data, at_name, hash_sum, compression_type:
-                                attachment_index = self.attach(
-                                    at_data, at_name, hash_sum, compression_type=compression_type
-                                )
-                                attachment = attachment_index
-                            case at_data, at_name, hash_sum:
-                                attachment_index = self.attach(at_data, at_name, hash_sum)
-                                attachment = attachment_index
-                            case None:
-                                attachment = None
-
-                    if len(sig_shape) > 1:
-                        ch_dtype = np.dtype((sig_dtype, sig_shape[1:]))
-                    else:
-                        ch_dtype = sig_dtype
-
-                    cn_kwargs = {
-                        "channel_type": channel_type,
-                        "sync_type": sync_type,
-                        "bit_count": s_size,
-                        "byte_offset": offset,
-                        "bit_offset": 0,
-                        "data_type": s_type,
-                        "flags": 0,
-                        "dtype": ch_dtype, 
-                    }
-
-                    if attachment is not None:
-                        cn_kwargs["attachment_addr"] = 0
-
-                    if invalidation_bytes_nr and signal.invalidation_bits is not None:
-                        if (origin := signal.invalidation_bits.origin) == InvalidationArray.ORIGIN_UNKNOWN:
-                            invalidation_arrays = typing.cast(list[InvalidationArray], inval_bits[origin])
-                            invalidation_arrays.append(signal.invalidation_bits)
-                        else:
-                            inval_bits[origin] = signal.invalidation_bits
-                        cn_kwargs["flags"] = v4c.FLAG_CN_INVALIDATION_PRESENT
-                        cn_kwargs["pos_invalidation_bit"] = origin[1]
-
-                    ch = Channel(**cn_kwargs)
-                    ch.name = name
-                    ch.unit = signal.unit
-                    ch.comment = signal.comment
-                    ch.display_names = signal.display_names
-                    
-                    ch.attachment = attachment
-
-                    # conversions for channel
-                    ch.conversion = conversion_transfer(signal.conversion, version=4)
-
-                    # source for channel
-
-                    source = signal.source
-                    if source:
-                        if source in si_map:
-                            ch.source = si_map[source]
-                        else:
-                            new_source = SourceInformation(source_type=source.source_type, bus_type=source.bus_type)
-                            new_source.name = source.name
-                            new_source.path = source.path
-                            new_source.comment = source.comment
-
-                            si_map[source] = new_source
-
-                            ch.source = new_source
-
-                    entry = gp_channels.add(ch)
-
-                    offset += byte_size
-
-                    if not samples.flags["C_CONTIGUOUS"]:
-                        samples = np.ascontiguousarray(samples)
-                    fields.append((samples, byte_size))
-
-                    self.channels_db.add(name, entry)
-                    for _name in ch.display_names:
-                        self.channels_db.add(_name, entry)
+                offset = self._append_scalar(signal, gp, offset, inval_bits, fields)
 
             elif sig_type == v4c.SIGNAL_TYPE_VIRTUAL:
                 channel_type = v4c.CHANNEL_TYPE_VIRTUAL
@@ -3294,21 +3102,9 @@ class MDF4(MDF_Common[Group]):
                 if not offsets.flags["C_CONTIGUOUS"]:
                     offsets = np.ascontiguousarray(offsets)
 
-                fields.append((offsets, 8))
+                fields.append((offsets, 8)) 
 
-            # the limits belong to the first channel of the signal, not to its members or axes
-            if signal.limits is not None or signal.extended_limits is not None:
-                ch = gp_channels[channel_index]
-                # text without a conversion has no limits (value to text converted samples)
-                if ch.data_type not in v4c.STRING_TYPES or ch.conversion is not None:
-                    if signal.limits is not None:
-                        ch.lower_limit, ch.upper_limit = signal.limits
-                        ch.flags |= v4c.FLAG_CN_LIMIT_RANGE
-                    if signal.extended_limits is not None:
-                        ch.lower_ext_limit, ch.upper_ext_limit = signal.extended_limits
-                        ch.flags |= v4c.FLAG_CN_EXTENDED_LIMIT_RANGE
-
-        if invalidation_bytes_nr:
+        if inval_bits:
             unknown_origin = typing.cast(list[InvalidationArray], inval_bits.pop(InvalidationArray.ORIGIN_UNKNOWN))
             inval_arrays = typing.cast(dict[tuple[int, int], InvalidationArray], inval_bits)
 
@@ -3342,6 +3138,7 @@ class MDF4(MDF_Common[Group]):
                         ch.pos_invalidation_bit = _pos_map[pos_invalidation_bit]
         else:
             bytes_array = None
+            invalidation_bytes_nr = 0
 
         gp.channel_group.cycles_nr = cycles_nr
         gp.channel_group.samples_byte_nr = offset
@@ -3430,6 +3227,211 @@ class MDF4(MDF_Common[Group]):
         gp.data_location = v4c.LOCATION_TEMPORARY_FILE
 
         return dg_cntr
+
+    def _append_scalar(self, signal, group, offset, inval_bits, fields):
+        # compute additional byte offset for large records size
+        samples = signal.samples
+
+        sig_dtype = samples.dtype
+        sig_shape = samples.shape
+        si_map = self._si_map
+        
+        s_type, s_size = fmt_to_datatype_v4(sig_dtype, sig_shape)
+
+        name = signal.name
+
+        if (s_type, s_size) == (v4c.DATA_TYPE_BYTEARRAY, 0):
+            offsets = typing.cast(NDArray[np.uint64], arange(len(samples), dtype=uint64) * (sig_shape[1] + 4))
+
+            values = [
+                full(len(samples), sig_shape[1], dtype=uint32),
+                samples,
+            ]
+
+            types_ = [("o", uint32), ("s", sig_dtype, sig_shape[1:])]
+
+            records = np.rec.fromarrays(values, dtype=types_)
+
+            byte_size = 8
+            cn_kwargs = {
+                "channel_type": v4c.CHANNEL_TYPE_VLSD,
+                "bit_count": 64,
+                "byte_offset": offset,
+                "bit_offset": 0,
+                "data_type": s_type,
+                "flags": 0,
+                "dtype": np.dtype("<u8"),
+            }
+
+            if inval_bits and signal.invalidation_bits is not None:
+                if (origin := signal.invalidation_bits.origin) == InvalidationArray.ORIGIN_UNKNOWN:
+                    invalidation_arrays = typing.cast(list[InvalidationArray], inval_bits[origin])
+                    invalidation_arrays.append(signal.invalidation_bits)
+                else:
+                    inval_bits[origin] = signal.invalidation_bits
+                cn_kwargs["flags"] = v4c.FLAG_CN_INVALIDATION_PRESENT
+                cn_kwargs["pos_invalidation_bit"] = origin[1]
+
+            ch = Channel(**cn_kwargs)
+            ch.name = name
+            ch.unit = signal.unit
+            ch.comment = signal.comment
+            ch.display_names = signal.display_names
+            data_size = len(records) * records.itemsize
+            if data_size:
+                data_addr = self._tempfile.tell()
+                info = SignalDataBlockInfo(
+                    address=data_addr,
+                    compressed_size=data_size,
+                    original_size=data_size,
+                    location=v4c.LOCATION_TEMPORARY_FILE,
+                )
+                ch.signal_data = [info]
+                records.tofile(self._tempfile)
+
+            # conversions for channel
+            conversion = conversion_transfer(signal.conversion, version=4)
+            ch.conversion = conversion
+
+            # source for channel
+            source = signal.source
+            if source:
+                if source in si_map:
+                    ch.source = si_map[source]
+                else:
+                    new_source = SourceInformation(source_type=source.source_type, bus_type=source.bus_type)
+                    new_source.name = source.name
+                    new_source.path = source.path
+                    new_source.comment = source.comment
+
+                    si_map[source] = new_source
+
+                    ch.source = new_source
+
+            entry = group.channels.add(ch)
+
+            group.signal_types.append((v4c.SIGNAL_TYPE_SCALAR, 8))
+
+            offset += byte_size
+
+            self.channels_db.add(name, entry)
+            for _name in ch.display_names:
+                self.channels_db.add(_name, entry)
+
+            if not offsets.flags["C_CONTIGUOUS"]:
+                offsets = np.ascontiguousarray(offsets)
+            fields.append((offsets, 8))
+
+        else:
+            byte_size = s_size // 8 or 1
+
+            group.signal_types.append((v4c.SIGNAL_TYPE_SCALAR, byte_size))
+
+            if sig_dtype.kind == "u" and 0 < signal.bit_count <= 4:
+                s_size = signal.bit_count
+
+            if signal.flags & signal.Flags.stream_sync:
+                channel_type = v4c.CHANNEL_TYPE_SYNC
+                if signal.attachment:
+                    at_data, at_name, hash_sum, *_ = typing.cast(tuple[bytes, Path, bytes], signal.attachment)
+                    attachment_index = self.attach(
+                        at_data,
+                        at_name,
+                        hash_sum,
+                        mime="video/avi",
+                        embedded=False,
+                    )
+                    attachment = attachment_index
+                else:
+                    attachment = None
+
+                sync_type = v4c.SYNC_TYPE_TIME
+            else:
+                channel_type = v4c.CHANNEL_TYPE_VALUE
+                sync_type = v4c.SYNC_TYPE_NONE
+
+                match signal.attachment:
+                    case at_data, at_name, hash_sum, compression_type:
+                        attachment_index = self.attach(
+                            at_data, at_name, hash_sum, compression_type=compression_type
+                        )
+                        attachment = attachment_index
+                    case at_data, at_name, hash_sum:
+                        attachment_index = self.attach(at_data, at_name, hash_sum)
+                        attachment = attachment_index
+                    case None:
+                        attachment = None
+
+            if len(sig_shape) > 1:
+                ch_dtype = np.dtype((sig_dtype, sig_shape[1:]))
+            else:
+                ch_dtype = sig_dtype
+
+            cn_kwargs = {
+                "channel_type": channel_type,
+                "sync_type": sync_type,
+                "bit_count": s_size,
+                "byte_offset": offset,
+                "bit_offset": 0,
+                "data_type": s_type,
+                "flags": 0,
+                "dtype": ch_dtype, 
+            }
+
+            if attachment is not None:
+                cn_kwargs["attachment_addr"] = 0
+
+            if inval_bits and signal.invalidation_bits is not None:
+                if (origin := signal.invalidation_bits.origin) == InvalidationArray.ORIGIN_UNKNOWN:
+                    invalidation_arrays = typing.cast(list[InvalidationArray], inval_bits[origin])
+                    invalidation_arrays.append(signal.invalidation_bits)
+                else:
+                    inval_bits[origin] = signal.invalidation_bits
+                cn_kwargs["flags"] = v4c.FLAG_CN_INVALIDATION_PRESENT
+                cn_kwargs["pos_invalidation_bit"] = origin[1]
+
+            ch = Channel(**cn_kwargs)
+            ch.name = signal.name
+            ch.unit = signal.unit
+            ch.comment = signal.comment
+            ch.display_names = signal.display_names
+            
+            ch.attachment = attachment
+
+            # conversions for channel
+            ch.conversion = conversion_transfer(signal.conversion, version=4)
+
+            # source for channel
+
+            source = signal.source
+            if source:
+                if source in si_map:
+                    ch.source = si_map[source]
+                else:
+                    new_source = SourceInformation(source_type=source.source_type, bus_type=source.bus_type)
+                    new_source.name = source.name
+                    new_source.path = source.path
+                    new_source.comment = source.comment
+
+                    si_map[source] = new_source
+
+                    ch.source = new_source
+
+            entry = group.channels.add(ch)
+
+            offset += byte_size
+
+            if not samples.flags["C_CONTIGUOUS"]:
+                samples = np.ascontiguousarray(samples)
+            fields.append((samples, byte_size))
+
+            self.channels_db.add(name, entry)
+            for _name in ch.display_names:
+                self.channels_db.add(_name, entry)
+
+        self._set_signal_limits(signal, ch)
+
+        return offset
 
     def _append_column_oriented(
         self,
@@ -5292,6 +5294,18 @@ class MDF4(MDF_Common[Group]):
 
         return offset, dg_cntr, ch_cntr, struct_self, fields, types
 
+    def _set_signal_limits(self, signal, channel):
+        # the limits belong to the first channel of the signal, not to its members or axes
+        if signal.limits is not None or signal.extended_limits is not None:
+            # text without a conversion has no limits (value to text converted samples)
+            if channel.data_type not in v4c.STRING_TYPES or channel.conversion is not None:
+                if signal.limits is not None:
+                    channel.lower_limit, channel.upper_limit = signal.limits
+                    channel.flags |= v4c.FLAG_CN_LIMIT_RANGE
+                if signal.extended_limits is not None:
+                    channel.lower_ext_limit, channel.upper_ext_limit = signal.extended_limits
+                    channel.flags |= v4c.FLAG_CN_EXTENDED_LIMIT_RANGE
+
     def extend(self, index: int, signals: Sequence[tuple[NDArray[Any], NDArray[np.bool] | None]]) -> None:
         """Extend a group with new samples.
 
@@ -6435,7 +6449,7 @@ class MDF4(MDF_Common[Group]):
 
             else:
                 blocks = grp.data_blocks
-                if group.uses_ld:
+                if grp.uses_ld:
                     record_size = grp.channel_group.samples_byte_nr
                 else:
                     record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr

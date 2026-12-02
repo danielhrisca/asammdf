@@ -116,7 +116,6 @@ def dtype_with_composition(channel):
 
     dtype = np.dtype(get_fmt_v4(channel.data_type, channel.bit_offset + channel.bit_count, channel.channel_type))
 
-    name = channel.name
     if dep_list := channel.composition:
         if all(isinstance(dep, ChannelArrayBlock) for dep in dep_list):
             axes = []
@@ -126,7 +125,7 @@ def dtype_with_composition(channel):
             shape = tuple(axis["size"] for axis in axes)
             shape = shape or (1,)
 
-            return np.dtype((dtype, shape))
+            return np.dtype([(channel.name, dtype, shape)], metadata={"conversion": channel.conversion, "axes": axes})
 
         else:
             ca_blocks = []
@@ -146,8 +145,10 @@ def dtype_with_composition(channel):
         
                 shape = tuple(axis["size"] for axis in axes)
                 shape = shape or (1,)
+                metadata = {"axes": axes}
             else:
                 shape = None
+                metadata = None
 
             offset = channel.byte_offset
             # the members give the size, bit_count of older files can include padding that is not in the record,
@@ -178,9 +179,10 @@ def dtype_with_composition(channel):
                     "itemsize": total_size,
                 }
             )
-
-            if shape is not None:
-                dtype = np.dtype((dtype, shape))
+            
+            if shape:
+                # array of structures
+                dtype = np.dtype([(channel.name, dtype, shape)], metadata=metadata)
 
             return dtype
 
@@ -2352,6 +2354,14 @@ unit: {self.unit}
                 self.dtype.itemsize,
                 start_offset,
                 bit_offset,
+            )
+        else:
+            self.dtype = np.dtype('V0')
+            self.record_info = RecordInfo(
+                self.dtype,
+                0,
+                start_offset,
+                0,
             )
 
 
