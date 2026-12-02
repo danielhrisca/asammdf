@@ -6411,7 +6411,10 @@ class MDF4(MDF_Common[Group]):
 
             else:
                 blocks = grp.data_blocks
-                record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
+                if group.uses_ld:
+                    record_size = grp.channel_group.samples_byte_nr
+                else:
+                    record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
                 cycles_nr = grp.channel_group.cycles_nr
 
                 if (

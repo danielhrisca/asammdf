@@ -4631,7 +4631,10 @@ class MDF:
                 )
 
             blocks = grp.data_blocks
-            record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
+            if grp.uses_ld:
+                record_size = grp.channel_group.samples_byte_nr
+            else:
+                record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
             if not validate_blocks(blocks, record_size):
                 return self._select_fallback(
                     channels, record_offset, raw, copy_master, ignore_value2text_conversions, record_count, validate
