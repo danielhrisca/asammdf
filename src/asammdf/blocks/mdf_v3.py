@@ -1153,7 +1153,7 @@ class MDF3(MDF_Common[Group]):
                 if names in (canopen_time_fields, canopen_date_fields):
                     sig_type = v23c.SIGNAL_TYPE_CANOPEN
                 elif names[0] != sig.name:
-                    sig_type = v23c.SIGNAL_TYPE_STRUCTURE_COMPOSITION
+                    sig_type = v23c.SIGNAL_TYPE_STRUCTURE
                 else:
                     sig_type = v23c.SIGNAL_TYPE_ARRAY
 
@@ -1266,7 +1266,7 @@ class MDF3(MDF_Common[Group]):
             # second, add the composed signals
             elif sig_type in (
                 v23c.SIGNAL_TYPE_CANOPEN,
-                v23c.SIGNAL_TYPE_STRUCTURE_COMPOSITION,
+                v23c.SIGNAL_TYPE_STRUCTURE,
             ):
                 new_dg_cntr = len(self.groups)
                 new_gp = Group(DataGroup(), version=3)
@@ -2317,7 +2317,7 @@ class MDF3(MDF_Common[Group]):
             # second, add the composed signals
             elif sig_type in (
                 v23c.SIGNAL_TYPE_CANOPEN,
-                v23c.SIGNAL_TYPE_STRUCTURE_COMPOSITION,
+                v23c.SIGNAL_TYPE_STRUCTURE,
             ):
                 new_group_offset += 1
                 new_gp = self.groups[index + new_group_offset]
