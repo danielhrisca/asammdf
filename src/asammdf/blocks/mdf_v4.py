@@ -4037,7 +4037,7 @@ class MDF4(MDF_Common[Group]):
             else:
                 encoding = signal.encoding
                 samples = signal.samples
-                sig_dtype = samples.
+                sig_dtype = samples.dtype
 
                 if encoding is None:
                     logger.warning(f'no encoding specified for string signal. Using utf-8 as fallback')
