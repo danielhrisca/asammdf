@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import gettempdir
 import threading
 
-from PySide6 import QtGui, QtWidgets
+from PySide6 import QtWidgets
 
 from ...blocks.utils import extract_encryption_information
 from ...blocks.v4_constants import FLAG_AT_TO_STRING

@@ -14,10 +14,10 @@ from . import v4_blocks as v4b
 from .types import DbcFileType, StrPath
 from .utils import (
     ChannelsDB,
+    ChannelsStore,
     DataBlockInfo,
     MdfException,
     SignalDataBlockInfo,
-    ChannelsStore,
 )
 
 logger = logging.getLogger("asammdf")
@@ -50,8 +50,9 @@ _ST = TypeVar("_ST", list[int], list[int] | list[tuple[int, int]] | np.dtype[Any
 
 class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
     __slots__ = (
-        "_data_blocks",
         "_channel_dependencies",
+        "_data_blocks",
+        "_version",
         "channel_group",
         "channels",
         "data_group",
@@ -67,7 +68,6 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         "trigger",
         "uses_ld",
         "uuid",
-        "_version",
     )
 
     def __init__(self, data_group: _DG, index: int = 0, version=4) -> None:

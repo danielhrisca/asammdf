@@ -10,9 +10,9 @@ import numpy as np
 from pyqtgraph import functions as fn
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ...blocks.v4_blocks import Channel
 from ...blocks.conversion_utils import conversion_transfer, from_dict, to_dict
 from ...blocks.utils import NOT_FOUND
+from ...blocks.v4_blocks import Channel
 from ...signal import Signal
 from .. import utils
 from ..dialogs.advanced_search import AdvancedSearch
@@ -25,9 +25,9 @@ from ..utils import (
     get_color_using_ranges,
     get_colors_using_ranges,
     SCROLLBAR_STYLE,
+    StaticIcons,
     unique_ranges,
     value_as_str,
-    StaticIcons,
 )
 from .tree_item import MinimalTreeItem
 

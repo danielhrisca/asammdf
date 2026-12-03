@@ -28,10 +28,10 @@ from ...blocks.utils import (
     extract_xml_comment,
     load_can_database,
     MdfException,
+    NOT_FOUND,
     UniqueDB,
 )
 from ...blocks.v4_blocks import EventBlock, HeaderBlock
-from ...blocks.utils import NOT_FOUND
 from ...signal import Signal
 from .. import utils
 from ..dialogs.advanced_search import AdvancedSearch

@@ -14,7 +14,6 @@ from mimetypes import guess_type
 import mmap
 import os
 from pathlib import Path
-import re
 import shutil
 import sys
 import tempfile
@@ -93,14 +92,12 @@ from .utils import (
     CONVERT,
     count_channel_groups,
     DataBlockInfo,
-    extract_display_names,
     extract_encryption_information,
     extract_xml_comment,
     FileLike,
     fmt_to_datatype_v4,
     Fragment,
     get_fmt_v4,
-    get_text_v4,
     handle_incomplete_block,
     InvalidationBlockInfo,
     is_file_like,
@@ -12257,7 +12254,7 @@ def signal_type(samples, name, flags, supports_virtual_channels):
     names = sig_dtype.names
 
     if names is None:
-        if supports_virtual_channels and flags & SignalFlags.virtual or samples.itemsize == 0:
+        if (supports_virtual_channels and flags & SignalFlags.virtual) or samples.itemsize == 0:
             sig_type = v4c.SIGNAL_TYPE_VIRTUAL
         else:
             sig_type = v4c.SIGNAL_TYPE_SCALAR

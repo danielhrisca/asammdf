@@ -21,7 +21,7 @@ import dateutil.tz
 from numexpr import evaluate
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from typing_extensions import TypedDict, List, Union
+from typing_extensions import TypedDict
 
 from .. import tool
 from . import v4_constants as v4c
@@ -56,7 +56,7 @@ from .utils import (
     UINT8_uf,
     UINT64_u,
     UINT64_uf,
-    UniqueDB
+    UniqueDB,
 )
 
 COMPRESSION_LEVEL = 1
@@ -1191,7 +1191,7 @@ class ChannelKwargs(BlockKwargs, total=False):
     dtype: np.dtype[Any] | None
     index: int
     group: int
-    composition: Union[List[Union["Channel", ChannelArrayBlock]], None]
+    composition: list[Union["Channel", ChannelArrayBlock]] | None
 
 
 class Channel:
@@ -1281,6 +1281,7 @@ class Channel:
     """
 
     __slots__ = (
+        "_composition",
         "address",
         "attachment",
         "attachment_addr",
@@ -1293,9 +1294,8 @@ class Channel:
         "channel_type",
         "comment",
         "comment_addr",
-        "_composition",
-        "components",
         "component_addr",
+        "components",
         "conversion",
         "conversion_addr",
         "conversions",
@@ -1308,9 +1308,9 @@ class Channel:
         "dtype",
         "fast_path",
         "flags",
+        "group",
         "id",
         "index",
-        "group",
         "links_nr",
         "lower_ext_limit",
         "lower_limit",

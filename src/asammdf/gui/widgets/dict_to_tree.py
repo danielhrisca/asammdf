@@ -1,6 +1,5 @@
 # taken from https://stackoverflow.com/a/46096319/11009349
 
-from PySide6 import QtGui
 from PySide6.QtWidgets import QMainWindow, QTreeWidget, QTreeWidgetItem
 
 from ..utils import StaticIcons

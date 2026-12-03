@@ -58,7 +58,6 @@ from .utils import (
     FileLike,
     fmt_to_datatype_v3,
     get_fmt_v3,
-    get_text_v3,
     is_file_like,
     MdfException,
     NamedTemporaryFile,

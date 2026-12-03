@@ -5,7 +5,6 @@ import logging
 from pathlib import Path
 from textwrap import fill
 from typing import Any, overload, TYPE_CHECKING, Union
-import warnings
 
 import numpy as np
 from numpy.typing import ArrayLike, DTypeLike, NDArray

@@ -1,6 +1,6 @@
 """asammdf utility functions and classes"""
 
-from collections import namedtuple, ChainMap
+from collections import namedtuple
 from collections.abc import Buffer, Callable, Iterator
 from functools import lru_cache
 import importlib
@@ -43,7 +43,6 @@ from . import v4_constants as v4c
 from .blocks_common import UnpackFrom
 from .options import GLOBAL_OPTIONS
 from .types import StrPath
-
 
 NOT_FOUND = 0xFFFFFFFF
 

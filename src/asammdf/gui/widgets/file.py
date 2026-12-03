@@ -29,8 +29,7 @@ from ...blocks.v4_constants import (
     FLAG_CG_BUS_EVENT,
 )
 from ...mdf import MDF
-from .. import serde
-from .. import utils
+from .. import serde, utils
 from ..dialogs.advanced_search import AdvancedSearch
 from ..dialogs.channel_group_info import ChannelGroupInfoDialog
 from ..dialogs.channel_info import ChannelInfoDialog
@@ -49,7 +48,6 @@ from ..ui.file_widget import Ui_file_widget
 from ..utils import (
     COMPRESSION_OPTIONS,
     GREEN,
-    HelperChannel,
     run_thread_with_progress,
     setup_progress,
     StaticIcons,
@@ -750,7 +748,7 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
                 gp_index, ch_index = entry
                 ch = self.mdf.groups[gp_index].channels[ch_index]
                 channel = MinimalTreeItem(entry, ch.name, origin_uuid=self.uuid)
-                child.setToolTip(0, f"{ch.name} @ group {ch.group}, index {ch.index}")
+                channel.setToolTip(0, f"{ch.name} @ group {ch.group}, index {ch.index}")
                 channel.setCheckState(0, QtCore.Qt.CheckState.Checked)
                 items.append(channel)
 

@@ -1,5 +1,5 @@
 import bisect
-from datetime import datetime, tzinfo
+from datetime import datetime
 from functools import partial
 import json
 import os

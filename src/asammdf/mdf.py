@@ -23,8 +23,8 @@ from traceback import format_exc
 from types import TracebackType
 import typing
 from typing import Any, Literal, LiteralString, Never, Optional, overload, Union, Unpack
-import xml.etree.ElementTree as ET
 import warnings
+import xml.etree.ElementTree as ET
 import zipfile
 
 from canmatrix import CanMatrix
