@@ -3259,6 +3259,7 @@ class MDF4(MDF_Common[Group]):
 
         if encoding is None:
             logger.warning(f'no encoding specified for string signal. Using utf-8 as fallback')
+            encoding = "utf-8"
 
         match encoding:
             case "utf-8":
@@ -4041,6 +4042,7 @@ class MDF4(MDF_Common[Group]):
 
                 if encoding is None:
                     logger.warning(f'no encoding specified for string signal. Using utf-8 as fallback')
+                    encoding = "utf-8"
 
                 match encoding:
                     case "utf-8":
