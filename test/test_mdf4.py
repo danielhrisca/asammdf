@@ -1264,9 +1264,9 @@ class TestMDF4(unittest.TestCase):
 
         with MDF(outfile, remove_source_from_channel_names=True) as mdf:
             for samples in (mdf.get(group=0, index=1).samples, mdf.select([(None, 0, 1)])[0].samples):
-                self.assertEqual(samples.dtype.names, ("frame", "frame$0"))
-                np.testing.assert_array_equal(samples["frame"], [1, 3, 5])
-                np.testing.assert_array_equal(samples["frame$0"], [2, 4, 6])
+                self.assertEqual(samples.dtype.names, ("low", "high"))
+                np.testing.assert_array_equal(samples["low"], [1, 3, 5])
+                np.testing.assert_array_equal(samples["high"], [2, 4, 6])
 
     def test_structure_with_24_bit_and_virtual_members(self) -> None:
         # the record bytes of a 24 bit member include the next byte and
