@@ -2618,6 +2618,7 @@ class MDF4(MDF_Common[Group]):
         samples = signal.samples
         if (
             samples.ndim > 1
+            and samples.size > len(samples)
             and samples.dtype.kind in "iufc"
             and samples.dtype != np.uint8
         ):
@@ -11734,6 +11735,8 @@ class MDF4(MDF_Common[Group]):
                     samples_only=True,
                 )[0]
 
+                print(data_bytes, data_bytes.shape, data_bytes.dtype)
+
                 bus_ids = astype(
                     self.get(
                         "CAN_DataFrame.BusChannel",
@@ -11801,6 +11804,8 @@ class MDF4(MDF_Common[Group]):
 
                         payload = bus_data_bytes[idx]
                         t = bus_t[idx]
+
+                        print(payload, payload.shape)
 
                         extracted_signals = bus_logging_utils.extract_mux(payload, frame, msg_id, bus, t, raw=True)
 
@@ -12262,6 +12267,7 @@ def signal_type(samples, name, flags, supports_virtual_channels):
                 sig_type = v4c.SIGNAL_TYPE_STRING
             if (
                 samples.ndim > 1
+                and samples.size > len(samples)
                 and samples.dtype.kind in "iufc"
                 and samples.dtype != np.uint8
             ):

@@ -811,6 +811,10 @@ def fmt_to_datatype_v4(fmt: np.dtype[Any], shape: tuple[int, ...], array: bool =
         # array of structs
         data_type =  v4c.DATA_TYPE_BYTEARRAY
 
+    elif not array and len(shape) > 1 and size == 8 and kind == "u":
+        data_type = v4c.DATA_TYPE_BYTEARRAY
+        for dim in shape[1:]:
+            size *= dim
     else:
         match kind:
             case "u":
