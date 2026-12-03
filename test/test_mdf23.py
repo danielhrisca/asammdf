@@ -275,6 +275,14 @@ class TestMDF23(unittest.TestCase):
         values = conversion.convert(np.array([0, 2**64 - 1], dtype=np.uint64))
         np.testing.assert_array_equal(values, np.array([b"", b"SNA"], dtype="S4"), strict=True)
 
+    def test_remove_source_from_channel_names(self) -> None:
+        with MDF(version="3.30") as mdf:
+            mdf.append(Signal(np.arange(5.0), np.arange(5.0), name="Speed\\XCP3"))
+            outfile = mdf.save(Path(TestMDF23.tempdir.name) / "source", overwrite=True)
+
+        with MDF(outfile, remove_source_from_channel_names=True) as mdf:
+            self.assertEqual(mdf.get("Speed").name, "Speed")
+
     def test_save_keeps_header_comment_text(self) -> None:
         for version in ("3.20", "3.30"):
             with self.subTest(version=version):
