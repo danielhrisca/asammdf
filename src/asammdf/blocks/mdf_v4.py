@@ -2963,9 +2963,6 @@ class MDF4(MDF_Common[Group]):
             else:
                 vals = samples
 
-            if primary:
-                fields.append((vals, 6))
-
             s_type = v4c.DATA_TYPE_CANOPEN_TIME
             s_dtype = np.void(6)
 
