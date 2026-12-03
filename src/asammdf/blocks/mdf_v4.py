@@ -5047,9 +5047,10 @@ class MDF4(MDF_Common[Group]):
         """
         if self.version >= "4.20" and self._column_storage:
             return self._extend_column_oriented(index, signals)
+        
         gp = self.groups[index]
         if not signals:
-            message = '"append" requires a non-empty list of Signal objects'
+            message = '"extend" requires a non-empty list of (samples, invalidation_bits) objects'
             raise MdfException(message)
 
         stream = self._tempfile
@@ -5132,32 +5133,15 @@ class MDF4(MDF_Common[Group]):
                     fields.append((signal, sig_size))
 
                 case v4c.SIGNAL_TYPE_ARRAY:
-                    if signal.dtype.fields is None:
-                        raise RuntimeError("'names' is None")
+                    if not signal.flags["C_CONTIGUOUS"]:
+                        signal = np.ascontiguousarray(signal)
 
-                    dt_fields = [(name, *val) for name, val in signal.dtype.fields.items()]
-                    dt_fields.sort(key=lambda x: x[-1])  # sort by offset
+                    if signal.itemsize != sig_size:
+                        raise MdfException(
+                            f"extend: array has {signal.itemsize} B/record, expected {sig_size}"
+                        )
 
-                    current_dt_offset = 0
-                    for name, dt_dtype, dt_offset in dt_fields:
-                        samples = signal[name]
-
-                        if delta := (dt_offset - current_dt_offset):
-                            padding = np.zeros((samples.shape[0], delta), dtype="u1")
-                            fields.append((padding, delta))
-
-                        size = dt_dtype.itemsize
-
-                        current_dt_offset = dt_offset + dt_dtype.itemsize
-
-                        if not samples.flags["C_CONTIGUOUS"]:
-                            samples = np.ascontiguousarray(samples)
-
-                        fields.append((samples, size))
-
-                    if delta := (signal.dtype.itemsize - current_dt_offset):
-                        padding = np.zeros((signal.shape[0], delta), dtype="u1")
-                        fields.append((padding, delta))
+                    fields.append((signal, sig_size))
 
                 case _:
                     if self.compact_vlsd:
