@@ -832,8 +832,15 @@ def fmt_to_datatype_v4(fmt: np.dtype[Any], shape: tuple[int, ...], array: bool =
                     data_type = v4c.DATA_TYPE_REAL_INTEL
                 else:
                     data_type = v4c.DATA_TYPE_REAL_MOTOROLA
-            case "S" | "V":
+            case "S":
                 data_type = v4c.DATA_TYPE_STRING_LATIN_1
+            case "V":
+                if size == 6:
+                    data_type = v4c.DATA_TYPE_CANOPEN_TIME
+                elif size == 7:
+                    data_type = v4c.DATA_TYPE_CANOPEN_DATE
+                else:
+                    data_type = v4c.DATA_TYPE_STRING_LATIN_1
             case "b":
                 data_type = v4c.DATA_TYPE_UNSIGNED_INTEL
                 size = 1
