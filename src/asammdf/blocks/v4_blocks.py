@@ -125,7 +125,7 @@ def dtype_with_composition(channel):
             shape = tuple(axis["size"] for axis in axes)
             shape = shape or (1,)
 
-            return np.dtype([(channel.name, dtype, shape)], metadata={"conversion": channel.conversion, "axes": axes})
+            return np.dtype((dtype, shape), metadata={"conversion": channel.conversion, "axes": axes})
 
         else:
             ca_blocks = []
@@ -165,6 +165,9 @@ def dtype_with_composition(channel):
                     comp_dtype = replace_metadata(comp_dtype, "", "conversion", comp_channel.conversion)
                 comp_offset = max(comp_channel.byte_offset - offset, 0)
 
+                if comp_dtype.shape:
+                    comp_dtype = np.dtype([(comp_channel.name, comp_dtype.base, comp_dtype.shape)])
+
                 names.append(db.get_unique_name(comp_channel.name))
                 formats.append(comp_dtype)
                 offsets.append(comp_offset)
@@ -182,7 +185,7 @@ def dtype_with_composition(channel):
             
             if shape:
                 # array of structures
-                dtype = np.dtype([(channel.name, dtype, shape)], metadata=metadata)
+                dtype = np.dtype((dtype, shape), metadata=metadata)
 
             return dtype
 

@@ -81,7 +81,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         self.sorted: bool
         self.string_dtypes: list[np.dtype[np.bytes_]] = []
         self._data_blocks: list[DataBlockInfo] | Iterator[DataBlockInfo] | tuple[DataBlockInfo] | Exception = []
-        self.signal_types: _ST
+        self.signal_types: _ST = []
         self.single_channel_dtype: DTypeLike | None = None
         self.uses_ld = False
         self.read_split_count = 0
