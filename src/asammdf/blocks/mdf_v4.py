@@ -3044,7 +3044,7 @@ class MDF4(MDF_Common[Group]):
 
         self._set_signal_limits(signal, ch)
         
-        return offset
+        return ch, offset
 
     def _append_scalar(self, signal, group, offset, inval_bits, fields, primary=True, flags=0) -> tuple[Channel, int]:
         # compute additional byte offset for large records size
@@ -8037,7 +8037,15 @@ class MDF4(MDF_Common[Group]):
                         f'Wrong signal data block refence (0x{channel.data_block_addr:X}) for VLSD channel "{channel.name}"'
                     )
                 # no VLSD signal data samples
-                if data_type != v4c.DATA_TYPE_BYTEARRAY:
+                if data_type not in (
+                    v4c.DATA_TYPE_BYTEARRAY,
+                    v4c.DATA_TYPE_UNSIGNED_INTEL,
+                    v4c.DATA_TYPE_UNSIGNED_MOTOROLA,
+                    v4c.DATA_TYPE_SIGNED_INTEL,
+                    v4c.DATA_TYPE_SIGNED_MOTOROLA,
+                    v4c.DATA_TYPE_MIME_SAMPLE,
+                    v4c.DATA_TYPE_MIME_STREAM,
+                ):
                     vals = array([], dtype=f"S{max_vlsd_size}")
 
                     match data_type:
@@ -11734,8 +11742,6 @@ class MDF4(MDF_Common[Group]):
                     data=fragment,
                     samples_only=True,
                 )[0]
-
-                print(data_bytes, data_bytes.shape, data_bytes.dtype)
 
                 bus_ids = astype(
                     self.get(
