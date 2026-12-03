@@ -3257,6 +3257,9 @@ class MDF4(MDF_Common[Group]):
         name = signal.name
         si_map = self._si_map
 
+        if encoding is None:
+            logger.warning(f'no encoding specified for string signal. Using utf-8 as fallback')
+
         match encoding:
             case "utf-8":
                 data_type = v4c.DATA_TYPE_STRING_UTF_8
@@ -3267,7 +3270,7 @@ class MDF4(MDF_Common[Group]):
             case "utf-16-le":
                 data_type = v4c.DATA_TYPE_STRING_UTF_16_LE
             case _:
-                raise MdfException(f'wrong encoding "{encoding}" for string signal')
+                logger.warning(f'wrong encoding "{encoding}" for string signal')
 
         sdata = None
 
@@ -4034,7 +4037,10 @@ class MDF4(MDF_Common[Group]):
             else:
                 encoding = signal.encoding
                 samples = signal.samples
-                sig_dtype = samples.dtype
+                sig_dtype = samples.
+
+                if encoding is None:
+                    logger.warning(f'no encoding specified for string signal. Using utf-8 as fallback')
 
                 match encoding:
                     case "utf-8":
@@ -12268,6 +12274,7 @@ def signal_type(samples, name, flags, supports_virtual_channels):
             sig_type = v4c.SIGNAL_TYPE_SCALAR
             if sig_dtype.kind in "SV":
                 sig_type = v4c.SIGNAL_TYPE_STRING
+
             if (
                 samples.ndim > 1
                 and samples.size > len(samples)
