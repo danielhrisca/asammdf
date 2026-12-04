@@ -2386,7 +2386,7 @@ class ChannelGroupKwargs(BlockKwargs, total=False):
     cg_master_addr: int
     si_map: dict[Union[bytes, int, "Source"], "SourceInformation"]
     file_limit: int | float
-    cg_master_index: int
+    cg_master_index: int | None
 
 
 class ChannelGroup:

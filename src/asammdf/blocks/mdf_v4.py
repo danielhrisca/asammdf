@@ -2472,7 +2472,7 @@ class MDF4(MDF_Common[Group]):
 
                 gp.signal_types.append((v4c.SIGNAL_TYPE_SCALAR, t_size // 8))
 
-        if self._column_storage:
+        if self._column_storage and remote_master_index is None:
             for signal in signals:
                 self.append(
                     signal,
@@ -3486,53 +3486,6 @@ class MDF4(MDF_Common[Group]):
 
         return ch, offset
 
-    def _prepare_dataframe_for_append(
-        self,
-        df: DataFrame,
-        units: dict[str, str] | None = None,
-    ) -> list[Signal]:
-        """Append a new data group from a pandas DataFrame."""
-        units = units or {}
-        signals: list[Signal] = []
-
-        if df.shape == (0, 0):
-            return signals
-
-        t: NDArray[Any] = df.index.values
-        index_name = df.index.name
-        if isinstance(index_name, str):
-            master_metadata = index_name, v4c.SYNC_TYPE_TIME
-        else:
-            master_metadata = "time", v4c.SYNC_TYPE_TIME
-
-        for name in df.columns:
-            if index_name == name:
-                continue
-
-            sig: Series[Any] = df[name]
-
-            if sig.dtype.kind == "O":
-                # to_numpy(dtype=str) cuts pyarrow backed text with missing values to one character
-                try:
-                    array = encode(sig.to_numpy().astype(str), "utf-8")
-                except UnicodeDecodeError:
-                    # bytes columns are documented as utf-8, other bytes still raise UnicodeDecodeError
-                    array = encode(decode(sig.to_numpy().astype(bytes), "utf-8"), "utf-8")
-            else:
-                array = sig.to_numpy()
-
-            signal = Signal(
-                array,
-                t,
-                name=name,
-                unit=units.get(name, ""),
-                master_metadata=master_metadata,
-            )
-
-            signals.append(signal)
-
-        return signals
-
     def _append_structure(
         self,
         signal: Signal,
@@ -3694,6 +3647,53 @@ class MDF4(MDF_Common[Group]):
         ch.composition = composition
 
         return ch, offset + signal.samples.dtype.itemsize
+
+    def _prepare_dataframe_for_append(
+        self,
+        df: DataFrame,
+        units: dict[str, str] | None = None,
+    ) -> list[Signal]:
+        """Append a new data group from a pandas DataFrame."""
+        units = units or {}
+        signals: list[Signal] = []
+
+        if df.shape == (0, 0):
+            return signals
+
+        t: NDArray[Any] = df.index.values
+        index_name = df.index.name
+        if isinstance(index_name, str):
+            master_metadata = index_name, v4c.SYNC_TYPE_TIME
+        else:
+            master_metadata = "time", v4c.SYNC_TYPE_TIME
+
+        for name in df.columns:
+            if index_name == name:
+                continue
+
+            sig: Series[Any] = df[name]
+
+            if sig.dtype.kind == "O":
+                # to_numpy(dtype=str) cuts pyarrow backed text with missing values to one character
+                try:
+                    array = encode(sig.to_numpy().astype(str), "utf-8")
+                except UnicodeDecodeError:
+                    # bytes columns are documented as utf-8, other bytes still raise UnicodeDecodeError
+                    array = encode(decode(sig.to_numpy().astype(bytes), "utf-8"), "utf-8")
+            else:
+                array = sig.to_numpy()
+
+            signal = Signal(
+                array,
+                t,
+                name=name,
+                unit=units.get(name, ""),
+                master_metadata=master_metadata,
+            )
+
+            signals.append(signal)
+
+        return signals
 
     def _set_signal_limits(self, signal, channel):
         # the limits belong to the first channel of the signal, not to its members or axes
