@@ -302,7 +302,7 @@ class MDF:
         **kwargs: Unpack[MdfKwargs],
     ) -> None:
         if "raw" in kwargs:
-            warnings.warn("the 'channels' argument for the MDF class has been removed", warning.DeprecationWarning, stacklevel=2)
+            warnings.warn("the 'channels' argument for the MDF class has been removed", warnings.DeprecationWarning, stacklevel=2)
         
         if "callback" in kwargs:
             kwargs["progress"] = kwargs["callback"]

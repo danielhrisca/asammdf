@@ -2386,6 +2386,7 @@ class ChannelGroupKwargs(BlockKwargs, total=False):
     cg_master_addr: int
     si_map: dict[Union[bytes, int, "Source"], "SourceInformation"]
     file_limit: int | float
+    cg_master_index: int
 
 
 class ChannelGroup:
@@ -2457,7 +2458,7 @@ class ChannelGroup:
         self.comment = ""
         self.acq_name: str | None = ""
         self.acq_source = None
-        self.cg_master_index: int | None = None
+        self.cg_master_index: int | None = kwargs.get("cg_master_index")
 
         try:
             self.address = address = kwargs["address"]
