@@ -3258,7 +3258,7 @@ class MDF4(MDF_Common[Group]):
         si_map = self._si_map
 
         if encoding is None:
-            logger.warning(f'no encoding specified for string signal. Using utf-8 as fallback')
+            logger.warning('no encoding specified for string signal. Using utf-8 as fallback')
             encoding = "utf-8"
 
         match encoding:
@@ -4041,7 +4041,7 @@ class MDF4(MDF_Common[Group]):
                 sig_dtype = samples.dtype
 
                 if encoding is None:
-                    logger.warning(f'no encoding specified for string signal. Using utf-8 as fallback')
+                    logger.warning('no encoding specified for string signal. Using utf-8 as fallback')
                     encoding = "utf-8"
 
                 match encoding:

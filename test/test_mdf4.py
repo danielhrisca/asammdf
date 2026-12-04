@@ -1390,15 +1390,16 @@ class TestMDF4(unittest.TestCase):
         # the members of a structure with a bit field are read fragment by fragment,
         # the CANopen date has to be decoded in every fragment
         t = np.arange(3, dtype="<f8")
-        record = np.zeros(3, dtype=[("frame.nibble", "u1"), ("frame.date", "V7")])
+        record = np.zeros(3, dtype=[("frame.nibble", "u1"), ("frame.date", "(7,)u1")])
         record["frame.nibble"] = [0x21, 0x43, 0x65]
-        record["frame.date"] = np.array([b"\x09\x00\x01\x82\x61\x02\x25"] * 3, dtype="V7")
+        record["frame.date"] = np.frombuffer(b"\x09\x00\x01\x82\x61\x02\x25" * 3, dtype="(7,)u1")
 
         with MDF(version="4.10") as mdf:
             mdf.append(Signal(record, t, name="frame"))
             channels = mdf.groups[0].channels
             channels[2].bit_count = 4
             channels[3].data_type = v4c.DATA_TYPE_CANOPEN_DATE
+            channels[3].bit_count = 56
             outfile = mdf.save(Path(TestMDF4.tempdir.name) / "canopen_member.mf4", overwrite=True)
 
         nibbles = np.array([1, 3, 5], dtype="u1")
