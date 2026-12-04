@@ -311,7 +311,7 @@ class TestMDF4(unittest.TestCase):
                         seed = mdf.save(Path(self.tempdir.name) / "canopen_seed.mf4", overwrite=True)
 
                     names = ("canopen_date", "canopen_time", "counter")
-                    with MDF(seed, column_storage=column) as mdf:  # type: ignore[call-arg]
+                    with MDF(seed, columnar_storage=column) as mdf:  # type: ignore[call-arg]
                         signals = [
                             Signal(values[:2], arrays[0][:2], name=name)
                             for name, values in zip(names, arrays[1:], strict=True)
@@ -579,7 +579,7 @@ class TestMDF4(unittest.TestCase):
         self.assertTrue(np.array_equal(ret_sig_int.samples, sig_int.samples))
         self.assertTrue(np.array_equal(ret_sig_float.samples, sig_float.samples))
 
-    def test_read_mdf4_20_column_storage(self) -> None:
+    def test_read_mdf4_20_columnar_storage(self) -> None:
         # regression test: 4.20 column storage wraps data in LDBLOCKs, whose
         # parsing raised AttributeError ('ListData' object has no attribute 'self')
         seed = np.random.randint(0, 2**31)
@@ -607,8 +607,8 @@ class TestMDF4(unittest.TestCase):
 
         # column storage (and therefore LDBLOCK output) only engages for
         # column-oriented groups, appended when the file was opened with
-        # column_storage=True
-        with MDF(outfile, column_storage=True) as mdf:
+        # columnar_storage=True
+        with MDF(outfile, columnar_storage=True) as mdf:
             mdf.append([sig_float], common_timebase=True)
             outfile = mdf.save(Path(TestMDF4.tempdir.name) / "tmp_ld", overwrite=True)
 
@@ -1447,10 +1447,10 @@ class TestMDF4(unittest.TestCase):
 
             raw = mdf.get("down", raw=True)
 
-        # 4.20 files opened with column_storage=True append column oriented groups
+        # 4.20 files opened with columnar_storage=True append column oriented groups
         with MDF(version="4.20") as mdf:
             outfile = mdf.save(Path(TestMDF4.tempdir.name) / "virtual_column", overwrite=True)
-        with MDF(outfile, column_storage=True) as mdf:
+        with MDF(outfile, columnar_storage=True) as mdf:
             mdf.append([raw])
             np.testing.assert_array_equal(mdf.get("down").samples, expected, strict=True)
 

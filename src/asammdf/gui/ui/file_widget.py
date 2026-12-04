@@ -274,7 +274,7 @@ class Ui_file_widget(object):
         self.scrollArea.setWidgetResizable(True)
         self.scrollAreaWidgetContents = QWidget()
         self.scrollAreaWidgetContents.setObjectName(u"scrollAreaWidgetContents")
-        self.scrollAreaWidgetContents.setGeometry(QRect(0, 0, 246, 652))
+        self.scrollAreaWidgetContents.setGeometry(QRect(0, 0, 317, 652))
         self.verticalLayout_4 = QVBoxLayout(self.scrollAreaWidgetContents)
         self.verticalLayout_4.setSpacing(1)
         self.verticalLayout_4.setObjectName(u"verticalLayout_4")
@@ -403,26 +403,38 @@ class Ui_file_widget(object):
         self.gridLayout_22.setSpacing(1)
         self.gridLayout_22.setObjectName(u"gridLayout_22")
         self.gridLayout_22.setContentsMargins(1, 1, 1, 1)
-        self.mdf_compression = QComboBox(self.MDF)
-        self.mdf_compression.setObjectName(u"mdf_compression")
+        self.label_27 = QLabel(self.MDF)
+        self.label_27.setObjectName(u"label_27")
 
-        self.gridLayout_22.addWidget(self.mdf_compression, 2, 1, 1, 1)
-
-        self.label_28 = QLabel(self.MDF)
-        self.label_28.setObjectName(u"label_28")
-
-        self.gridLayout_22.addWidget(self.label_28, 4, 0, 1, 1)
+        self.gridLayout_22.addWidget(self.label_27, 0, 0, 1, 1)
 
         self.mdf_split = QCheckBox(self.MDF)
         self.mdf_split.setObjectName(u"mdf_split")
         self.mdf_split.setChecked(True)
 
-        self.gridLayout_22.addWidget(self.mdf_split, 3, 0, 1, 2)
+        self.gridLayout_22.addWidget(self.mdf_split, 4, 0, 1, 2)
 
-        self.label_29 = QLabel(self.MDF)
-        self.label_29.setObjectName(u"label_29")
+        self.mdf_split_size = QDoubleSpinBox(self.MDF)
+        self.mdf_split_size.setObjectName(u"mdf_split_size")
+        self.mdf_split_size.setMaximum(4.000000000000000)
 
-        self.gridLayout_22.addWidget(self.label_29, 2, 0, 1, 1)
+        self.gridLayout_22.addWidget(self.mdf_split_size, 5, 1, 1, 1)
+
+        self.label_28 = QLabel(self.MDF)
+        self.label_28.setObjectName(u"label_28")
+
+        self.gridLayout_22.addWidget(self.label_28, 5, 0, 1, 1)
+
+        self.mdf_compression = QComboBox(self.MDF)
+        self.mdf_compression.setObjectName(u"mdf_compression")
+
+        self.gridLayout_22.addWidget(self.mdf_compression, 2, 1, 1, 1)
+
+        self.mdf_version = QComboBox(self.MDF)
+        self.mdf_version.setObjectName(u"mdf_version")
+        self.mdf_version.setMinimumSize(QSize(0, 0))
+
+        self.gridLayout_22.addWidget(self.mdf_version, 0, 1, 1, 1)
 
         self.line_14 = QFrame(self.MDF)
         self.line_14.setObjectName(u"line_14")
@@ -430,6 +442,11 @@ class Ui_file_widget(object):
         self.line_14.setFrameShadow(QFrame.Shadow.Sunken)
 
         self.gridLayout_22.addWidget(self.line_14, 1, 0, 1, 2)
+
+        self.label_29 = QLabel(self.MDF)
+        self.label_29.setObjectName(u"label_29")
+
+        self.gridLayout_22.addWidget(self.label_29, 2, 0, 1, 1)
 
         self.groupBox_9 = QGroupBox(self.MDF)
         self.groupBox_9.setObjectName(u"groupBox_9")
@@ -456,24 +473,13 @@ class Ui_file_widget(object):
         self.gridLayout_20.addWidget(self.label_61, 0, 0, 1, 2)
 
 
-        self.gridLayout_22.addWidget(self.groupBox_9, 5, 0, 1, 2)
+        self.gridLayout_22.addWidget(self.groupBox_9, 6, 0, 1, 2)
 
-        self.label_27 = QLabel(self.MDF)
-        self.label_27.setObjectName(u"label_27")
+        self.mdf_columnar_storage = QCheckBox(self.MDF)
+        self.mdf_columnar_storage.setObjectName(u"mdf_columnar_storage")
+        self.mdf_columnar_storage.setEnabled(False)
 
-        self.gridLayout_22.addWidget(self.label_27, 0, 0, 1, 1)
-
-        self.mdf_version = QComboBox(self.MDF)
-        self.mdf_version.setObjectName(u"mdf_version")
-        self.mdf_version.setMinimumSize(QSize(0, 0))
-
-        self.gridLayout_22.addWidget(self.mdf_version, 0, 1, 1, 1)
-
-        self.mdf_split_size = QDoubleSpinBox(self.MDF)
-        self.mdf_split_size.setObjectName(u"mdf_split_size")
-        self.mdf_split_size.setMaximum(4.000000000000000)
-
-        self.gridLayout_22.addWidget(self.mdf_split_size, 4, 1, 1, 1)
+        self.gridLayout_22.addWidget(self.mdf_columnar_storage, 3, 0, 1, 2)
 
         self.output_options.addWidget(self.MDF)
         self.HDF5 = QWidget()
@@ -791,7 +797,7 @@ class Ui_file_widget(object):
         self.scrollArea_2.setWidgetResizable(True)
         self.scrollAreaWidgetContents_2 = QWidget()
         self.scrollAreaWidgetContents_2.setObjectName(u"scrollAreaWidgetContents_2")
-        self.scrollAreaWidgetContents_2.setGeometry(QRect(0, 0, 466, 515))
+        self.scrollAreaWidgetContents_2.setGeometry(QRect(0, 0, 996, 607))
         self.gridLayout_7 = QGridLayout(self.scrollAreaWidgetContents_2)
         self.gridLayout_7.setSpacing(1)
         self.gridLayout_7.setObjectName(u"gridLayout_7")
@@ -983,6 +989,12 @@ class Ui_file_widget(object):
         self.label_24.setObjectName(u"label_24")
 
         self.gridLayout_5.addWidget(self.label_24, 1, 0, 1, 1)
+
+        self.extract_bus_columnar_storage = QCheckBox(self.groupBox_2)
+        self.extract_bus_columnar_storage.setObjectName(u"extract_bus_columnar_storage")
+        self.extract_bus_columnar_storage.setEnabled(False)
+
+        self.gridLayout_5.addWidget(self.extract_bus_columnar_storage, 2, 0, 1, 3)
 
 
         self.gridLayout_7.addWidget(self.groupBox_2, 2, 0, 1, 1)
@@ -1207,14 +1219,15 @@ class Ui_file_widget(object):
         self.raster_search_btn.setText("")
         self.resample_time_from_zero.setText(QCoreApplication.translate("file_widget", u"Time from 0s", None))
         self.groupBox_10.setTitle(QCoreApplication.translate("file_widget", u"Output format", None))
-        self.label_28.setText(QCoreApplication.translate("file_widget", u"Split size ", None))
+        self.label_27.setText(QCoreApplication.translate("file_widget", u"Version", None))
         self.mdf_split.setText(QCoreApplication.translate("file_widget", u"Split data blocks", None))
+        self.mdf_split_size.setSuffix(QCoreApplication.translate("file_widget", u"MB", None))
+        self.label_28.setText(QCoreApplication.translate("file_widget", u"Split size ", None))
         self.label_29.setText(QCoreApplication.translate("file_widget", u"Compression", None))
         self.groupBox_9.setTitle(QCoreApplication.translate("file_widget", u"Scramble", None))
         self.scramble_btn.setText(QCoreApplication.translate("file_widget", u"Scramble texts", None))
         self.label_61.setText(QCoreApplication.translate("file_widget", u"Anonymize the measurements: scramble all texts and replace them with random strings", None))
-        self.label_27.setText(QCoreApplication.translate("file_widget", u"Version", None))
-        self.mdf_split_size.setSuffix(QCoreApplication.translate("file_widget", u"MB", None))
+        self.mdf_columnar_storage.setText(QCoreApplication.translate("file_widget", u"Columnar storage (MDF >= 4.20)", None))
         self.label_67.setText(QCoreApplication.translate("file_widget", u"Compression", None))
         self.label_65.setText(QCoreApplication.translate("file_widget", u"Empty channels", None))
         self.single_time_base.setText(QCoreApplication.translate("file_widget", u"Single time base", None))
@@ -1288,6 +1301,7 @@ class Ui_file_widget(object):
         self.label_26.setText("")
         self.extract_bus_btn.setText(QCoreApplication.translate("file_widget", u"Extract Bus signals", None))
         self.label_24.setText(QCoreApplication.translate("file_widget", u"Version", None))
+        self.extract_bus_columnar_storage.setText(QCoreApplication.translate("file_widget", u"Columnar storage (MDF >= 4.20)", None))
         self.load_can_database_btn.setText(QCoreApplication.translate("file_widget", u"Load CAN database", None))
         self.tabWidget.setTabText(self.tabWidget.indexOf(self.tab), QCoreApplication.translate("file_widget", u"CAN", None))
         self.load_lin_database_btn.setText(QCoreApplication.translate("file_widget", u"Load LIN database", None))

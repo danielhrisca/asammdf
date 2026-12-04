@@ -2012,10 +2012,12 @@ MultiRasterSeparator;&
         if sender is self.extract_bus_format:
             self.extract_bus_compression.clear()
             self.extract_bus_compression.addItems(options)
+            self.extract_bus_columnar_storage.setEnabled(format and format >= "4.20")
 
         elif sender is self.mdf_version:
             self.mdf_compression.clear()
             self.mdf_compression.addItems(options)
+            self.mdf_columnar_storage.setEnabled(format and format >= "4.20")
 
     def extract_bus_logging_finished(self):
         if self._progress.error is None:
@@ -2058,6 +2060,7 @@ MultiRasterSeparator;&
                 database_files["LIN"].append((widget.database.text(), widget.bus.currentIndex()))
 
         compression = self.extract_bus_compression.currentIndex()
+        columnar_storage = self.extract_bus_columnar_storage.isChecked()
 
         if version < "4.00":
             filter = "MDF version 3 files (*.dat *.mdf)"
@@ -2085,11 +2088,11 @@ MultiRasterSeparator;&
 
         self._progress.run_thread_with_progress(
             target=self.extract_bus_logging_thread,
-            args=(file_name, suffix, database_files, version, compression),
+            args=(file_name, suffix, database_files, version, compression, columnar_storage),
             kwargs={},
         )
 
-    def extract_bus_logging_thread(self, file_name, suffix, database_files, version, compression, progress):
+    def extract_bus_logging_thread(self, file_name, suffix, database_files, version, compression, columnar_storage, progress):
         file_name = Path(file_name).with_suffix(suffix)
 
         progress.signals.setWindowIcon.emit("down")
@@ -2102,6 +2105,7 @@ MultiRasterSeparator;&
             version=version,
             prefix=self.prefix.text().strip(),
             progress=progress,
+            columnar_storage=columnar_storage,
         )
 
         # then save it
@@ -2786,6 +2790,7 @@ MultiRasterSeparator;&
                 "mdf_compression": CompressionAlgorithm(self.mdf_compression.currentIndex()),
                 "mdf_split": self.mdf_split.checkState() == QtCore.Qt.CheckState.Checked,
                 "mdf_split_size": self.mdf_split_size.value() * 1024 * 1024,
+                "mdf_columnar_storage": self.mdf_columnar_storage.checkState() == QtCore.Qt.CheckState.Checked,
             }
 
         elif output_format == "MAT":
@@ -3087,6 +3092,7 @@ MultiRasterSeparator;&
             result = mdf.convert(
                 version=version,
                 progress=progress,
+                columnar_storage=opts.mdf_columnar_storage,
             )
 
             result.configure(
@@ -3527,6 +3533,7 @@ MultiRasterSeparator;&
         self.mdf_compression.currentTextChanged.connect(self.store_export_setttings)
         self.mdf_split.checkStateChanged.connect(self.store_export_setttings)
         self.mdf_split_size.valueChanged.connect(self.store_export_setttings)
+        self.mdf_columnar_storage.checkStateChanged.connect(self.store_export_setttings)
 
         self.single_time_base.checkStateChanged.connect(self.store_export_setttings)
         self.time_from_zero.checkStateChanged.connect(self.store_export_setttings)
@@ -3569,6 +3576,7 @@ MultiRasterSeparator;&
         self.mdf_compression.setCurrentText(self._settings.value("export/MDF/compression", "transposed deflate"))
         self.mdf_split.setChecked(self._settings.value("export/MDF/split_data_blocks", True, type=bool))
         self.mdf_split_size.setValue(self._settings.value("export/MDF/split_size", 4, type=int))
+        self.mdf_columnar_storage.setChecked(self._settings.value("export/MDF/columnar_storage", False, type=bool))
 
         self.single_time_base.setChecked(self._settings.value("export/HDF5/single_time_base", False, type=bool))
         self.time_from_zero.setChecked(self._settings.value("export/HDF5/time_from_zero", False, type=bool))
@@ -3617,6 +3625,7 @@ MultiRasterSeparator;&
         self._settings.setValue("export/MDF/compression", self.mdf_compression.currentText())
         self._settings.setValue("export/MDF/split_data_blocks", self.mdf_split.isChecked())
         self._settings.setValue("export/MDF/split_size", self.mdf_split_size.value())
+        self._settings.setValue("export/MDF/columnar_storage", self.mdf_columnar_storage.isChecked())
 
         self._settings.setValue("export/HDF5/single_time_base", self.single_time_base.isChecked())
         self._settings.setValue("export/HDF5/time_from_zero", self.time_from_zero.isChecked())

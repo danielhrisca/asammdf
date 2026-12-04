@@ -241,7 +241,7 @@ class MDF:
 
     version : str, default '4.10'
         MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10', '3.20',
-        '3.30', '4.00', '4.10', '4.11', '4.20'). This argument is only used for
+        '3.30', '4.00', '4.10', '4.11', '4.20', '4.30'). This argument is only used for
         MDF objects created from scratch; for MDF objects created from a file
         the version is set to file version.
 
@@ -284,6 +284,9 @@ class MDF:
         Ingore all invalidation bits when extracting signals from the file.
 
         .. versionadded:: 8.7.0
+
+    columnar_storage : bool, default False
+        Use columnar storage if the MDF version is at leawst 4.20
 
     Examples
     --------
@@ -1089,7 +1092,12 @@ class MDF:
         ----------
         version : str
             New MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10',
-            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20').
+            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20', '4.30').
+
+        columnar_storage : bool, default False
+            Use columnar storage if MDF version is at least 4.20
+
+            .. versionadded:: 9.0.0
 
         Returns
         -------
@@ -1101,7 +1109,7 @@ class MDF:
         if (
             self.version >= "4.00"
             and version >= "4.00"
-            and not self._mdf._column_storage
+            and not self._mdf._columnar_storage
             and not self._mdf._add_array_components
         ):
             out = self._convert_mf4_fast(version, progress)
@@ -1267,7 +1275,7 @@ class MDF:
 
         version : str, optional
             New MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10',
-            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20'); default is None
+            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20', '4.30'); default is None
             and in this case the original file version is used.
         include_ends : bool, default True
             Include the `start` and `stop` timestamps after cutting the signal.
@@ -1300,7 +1308,7 @@ class MDF:
         if (
             self.version >= "4.00"
             and version >= "4.00"
-            and not self._mdf._column_storage
+            and not self._mdf._columnar_storage
             and not self._mdf._add_array_components
             and all(not gp.uses_ld for gp in self.groups)
         ):
@@ -3189,7 +3197,7 @@ class MDF:
 
         version : str, optional
             New MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10',
-            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20'); default is None
+            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20', '4.30'); default is None
             and in this case the original file version is used.
 
         Returns
@@ -3459,6 +3467,11 @@ class MDF:
 
             .. versionadded:: 8.1.0
 
+        columnar_storage : bool, default False
+            Use columnar storage if MDF version is at least 4.20
+
+            .. versionadded:: 9.0.0
+
         Returns
         -------
         concatenated : MDF
@@ -3580,11 +3593,11 @@ class MDF:
                 version = validate_version_argument(version)
                 first_version = mdf.version
 
-                kwargs = dict(mdf._mdf._kwargs)  # type: ignore[assignment]
+                kwargs = {**mdf._mdf._kwargs, **kwargs}  # type: ignore[assignment]
 
                 merged = MDF(
                     version=version,
-                    **mdf._mdf._kwargs.copy(),
+                    **kwargs,
                 )
 
                 merged.configure(from_other=mdf)
@@ -3983,6 +3996,11 @@ class MDF:
 
             .. versionadded:: 8.1.0
 
+        columnar_storage : bool, default False
+            Use columnar storage if MDF version is at least 4.20
+
+            .. versionadded:: 9.0.0
+
         Returns
         -------
         stacked : MDF
@@ -4061,11 +4079,11 @@ class MDF:
             if mdf_index == 0:
                 version = validate_version_argument(version)
 
-                kwargs = dict(mdf._mdf._kwargs)  # type: ignore[assignment]
+                kwargs = {**mdf._mdf._kwargs, **kwargs}  # type: ignore[assignment]
 
                 stacked = MDF(
                     version=version,
-                    **mdf._mdf._kwargs.copy(),
+                    **kwargs,
                 )
 
                 stacked.configure(from_other=mdf)
@@ -4357,7 +4375,7 @@ class MDF:
 
         version : str, optional
             New MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10',
-            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20'); default is None
+            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20', '4.30'); default is None
             and in this case the original file version is used.
 
         time_from_zero : bool, default False
@@ -6594,6 +6612,7 @@ class MDF:
         ignore_value2text_conversion: bool = True,
         prefix: str = "",
         progress: Callable[[int, int], None] | Any | None = None,
+        columnar_storage: bool = False,
     ) -> "MDF":
         """Extract all possible CAN signals using the provided databases.
 
@@ -6626,6 +6645,11 @@ class MDF:
             names in the output file.
 
             .. versionadded:: 6.3.0
+
+        columnar_storage : bool, default False
+            Use columnar storage in the output MDF if the version is >= 4.20
+
+            .. versionadded:: 9.0.0
 
 
         Returns
@@ -6664,6 +6688,7 @@ class MDF:
             version=version,
             password=self._mdf._password,
             use_display_names=True,
+            columnar_storage=columnar_storage,
         )
 
         if not isinstance(out._mdf, mdf_v4.MDF4):
@@ -6774,7 +6799,7 @@ class MDF:
             Maximum plausible exponent used for the timestamps float values.
         version : str, optional
             New MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10',
-            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20'); default is None
+            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20', '4.30'); default is None
             and in this case the original file version is used.
 
         Returns

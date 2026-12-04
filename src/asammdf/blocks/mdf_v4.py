@@ -194,7 +194,7 @@ class BusLoggingMap(TypedDict):
 
 
 class Kwargs(MdfCommonKwargs, total=False):
-    column_storage: bool
+    columnar_storage: bool
     process_bus_logging: bool
 
 
@@ -226,7 +226,7 @@ class MDF4(MDF_Common[Group]):
         MDF file name (if provided it must be a real file name) or file-like
         object.
     version : str, default '4.10'
-        MDF file version ('4.00', '4.10', '4.11', '4.20').
+        MDF file version ('4.00', '4.10', '4.11', '4.20', '4.30').
     use_display_names : bool, default True
         Parse the XML channel comment to search for the display name; XML
         parsing is quite expensive so setting this to False can decrease the
@@ -235,7 +235,7 @@ class MDF4(MDF_Common[Group]):
         Remove source from channel names ("Speed\XCP3" -> "Speed").
     compact_vlsd (False) : bool, optional
         Use slower method to save the exact sample size for VLSD channels.
-    column_storage : bool, default False
+    columnar_storage : bool, default False
         Use column storage for MDF version >= 4.20.
     password : bytes | str, optional
         Use this password to decode encrypted attachments.
@@ -352,7 +352,7 @@ class MDF4(MDF_Common[Group]):
 
         progress = kwargs.get("progress", None)
 
-        self._column_storage = False
+        self._columnar_storage = False
         self._use_ld_blocks = False
 
         self._units_map = {}
@@ -416,13 +416,13 @@ class MDF4(MDF_Common[Group]):
             self.version: str = version
             self.supports_virtual_channels = self.version >= "4.10"
             if self.version >= "4.20":
-                self._column_storage = self._kwargs.get("column_storage", False)
-                if self._column_storage:
+                self._columnar_storage = self._kwargs.get("columnar_storage", False)
+                if self._columnar_storage:
                     self._use_ld_blocks = True
                 else:
                     self._use_ld_blocks = self._kwargs.get("use_ld_blocks", False)
             else:
-                self._column_storage = False
+                self._columnar_storage = False
                 self._use_ld_blocks = False
 
             self.name = Path("__new__.mf4")
@@ -501,13 +501,13 @@ class MDF4(MDF_Common[Group]):
         self.supports_virtual_channels = self.version >= "4.10"
 
         if self.version >= "4.20":
-            self._column_storage = self._kwargs.get("column_storage", False)
-            if self._column_storage:
+            self._columnar_storage = self._kwargs.get("columnar_storage", False)
+            if self._columnar_storage:
                 self._use_ld_blocks = True
             else:
                 self._use_ld_blocks = self._kwargs.get("use_ld_blocks", False)
         else:
-            self._column_storage = False
+            self._columnar_storage = False
             self._use_ld_blocks = False
 
         if self.version >= "4.10":
@@ -2482,7 +2482,7 @@ class MDF4(MDF_Common[Group]):
 
                 gp.signal_types.append((v4c.SIGNAL_TYPE_SCALAR, t_size // 8))
 
-        if self._column_storage and remote_master_index is None:
+        if self._columnar_storage and remote_master_index is None:
             for signal in signals:
                 self.append(
                     signal,
@@ -3763,7 +3763,7 @@ class MDF4(MDF_Common[Group]):
         added_cycles = len(signals[0][0])
 
         if main:
-            if self._column_storage:
+            if self._columnar_storage:
                 virtual_group = self.virtual_groups[index]
                 if len(virtual_group.groups) != len(signals):
                     raise MdfException(

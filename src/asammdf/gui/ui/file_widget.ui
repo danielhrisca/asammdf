@@ -544,7 +544,7 @@
            <rect>
             <x>0</x>
             <y>0</y>
-            <width>246</width>
+            <width>317</width>
             <height>652</height>
            </rect>
           </property>
@@ -811,17 +811,14 @@
                     <property name="spacing">
                      <number>1</number>
                     </property>
-                    <item row="2" column="1">
-                     <widget class="QComboBox" name="mdf_compression"/>
-                    </item>
-                    <item row="4" column="0">
-                     <widget class="QLabel" name="label_28">
+                    <item row="0" column="0">
+                     <widget class="QLabel" name="label_27">
                       <property name="text">
-                       <string>Split size </string>
+                       <string>Version</string>
                       </property>
                      </widget>
                     </item>
-                    <item row="3" column="0" colspan="2">
+                    <item row="4" column="0" colspan="2">
                      <widget class="QCheckBox" name="mdf_split">
                       <property name="text">
                        <string>Split data blocks</string>
@@ -831,10 +828,33 @@
                       </property>
                      </widget>
                     </item>
-                    <item row="2" column="0">
-                     <widget class="QLabel" name="label_29">
+                    <item row="5" column="1">
+                     <widget class="QDoubleSpinBox" name="mdf_split_size">
+                      <property name="suffix">
+                       <string>MB</string>
+                      </property>
+                      <property name="maximum">
+                       <double>4.000000000000000</double>
+                      </property>
+                     </widget>
+                    </item>
+                    <item row="5" column="0">
+                     <widget class="QLabel" name="label_28">
                       <property name="text">
-                       <string>Compression</string>
+                       <string>Split size </string>
+                      </property>
+                     </widget>
+                    </item>
+                    <item row="2" column="1">
+                     <widget class="QComboBox" name="mdf_compression"/>
+                    </item>
+                    <item row="0" column="1">
+                     <widget class="QComboBox" name="mdf_version">
+                      <property name="minimumSize">
+                       <size>
+                        <width>0</width>
+                        <height>0</height>
+                       </size>
                       </property>
                      </widget>
                     </item>
@@ -845,7 +865,14 @@
                       </property>
                      </widget>
                     </item>
-                    <item row="5" column="0" colspan="2">
+                    <item row="2" column="0">
+                     <widget class="QLabel" name="label_29">
+                      <property name="text">
+                       <string>Compression</string>
+                      </property>
+                     </widget>
+                    </item>
+                    <item row="6" column="0" colspan="2">
                      <widget class="QGroupBox" name="groupBox_9">
                       <property name="title">
                        <string>Scramble</string>
@@ -903,30 +930,13 @@
                       </layout>
                      </widget>
                     </item>
-                    <item row="0" column="0">
-                     <widget class="QLabel" name="label_27">
+                    <item row="3" column="0" colspan="2">
+                     <widget class="QCheckBox" name="mdf_columnar_storage">
+                      <property name="enabled">
+                       <bool>false</bool>
+                      </property>
                       <property name="text">
-                       <string>Version</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item row="0" column="1">
-                     <widget class="QComboBox" name="mdf_version">
-                      <property name="minimumSize">
-                       <size>
-                        <width>0</width>
-                        <height>0</height>
-                       </size>
-                      </property>
-                     </widget>
-                    </item>
-                    <item row="4" column="1">
-                     <widget class="QDoubleSpinBox" name="mdf_split_size">
-                      <property name="suffix">
-                       <string>MB</string>
-                      </property>
-                      <property name="maximum">
-                       <double>4.000000000000000</double>
+                       <string>Columnar storage (MDF &gt;= 4.20)</string>
                       </property>
                      </widget>
                     </item>
@@ -1419,8 +1429,8 @@
            <rect>
             <x>0</x>
             <y>0</y>
-            <width>466</width>
-            <height>515</height>
+            <width>996</width>
+            <height>607</height>
            </rect>
           </property>
           <layout class="QGridLayout" name="gridLayout_7" columnstretch="0,0,0">
@@ -1742,6 +1752,16 @@
                <widget class="QLabel" name="label_24">
                 <property name="text">
                  <string>Version</string>
+                </property>
+               </widget>
+              </item>
+              <item row="2" column="0" colspan="3">
+               <widget class="QCheckBox" name="extract_bus_columnar_storage">
+                <property name="enabled">
+                 <bool>false</bool>
+                </property>
+                <property name="text">
+                 <string>Columnar storage (MDF &gt;= 4.20)</string>
                 </property>
                </widget>
               </item>
