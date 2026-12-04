@@ -3490,12 +3490,13 @@ class MDF4(MDF_Common[Group]):
         self,
         df: DataFrame,
         units: dict[str, str] | None = None,
-    ) -> None:
+    ) -> list[Signal]:
         """Append a new data group from a pandas DataFrame."""
         units = units or {}
+        signals: list[Signal] = []
 
         if df.shape == (0, 0):
-            return []
+            return signals
 
         t: NDArray[Any] = df.index.values
         index_name = df.index.name
@@ -3503,8 +3504,6 @@ class MDF4(MDF_Common[Group]):
             master_metadata = index_name, v4c.SYNC_TYPE_TIME
         else:
             master_metadata = "time", v4c.SYNC_TYPE_TIME
-
-        signals = []
 
         for name in df.columns:
             if index_name == name:

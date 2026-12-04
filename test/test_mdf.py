@@ -811,11 +811,13 @@ class TestMDF(unittest.TestCase):
             for position, layout in layouts.items():
                 with MDF(version=version) as mdf:
                     for index in layout:
+                        gp_index = mdf.append(Signal(t, t, name=f"s{index}"))
+        
                         if index is None:
-                            # channel group with only the master channel
-                            mdf.append(DataFrame(index=t))
-                        else:
-                            mdf.append(Signal(t * index, t, name=f"s{index}"))
+                            # set the channel as not priamry so it does not get saved
+                            ch = mdf.groups[gp_index].channels[1]
+                            mdf.groups[gp_index].channels._channels[1] = ch, False
+
                     path = mdf.save(Path(TestMDF.tempdir.name) / f"stack_{position}", overwrite=True)
 
                 names = [f"s{index}" for index in layout if index is not None]
