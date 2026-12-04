@@ -12,7 +12,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ...blocks import v4_constants as v4c
 from ...blocks.conversion_utils import conversion_transfer, from_dict, to_dict
-from ...blocks.utils import NOT_FOUND
+from ...blocks.utils import CHANNEL_GROUP, NOT_FOUND
 from ...blocks.v4_blocks import Channel, ChannelArrayBlock
 from ...signal import Signal
 from .. import utils
@@ -373,7 +373,7 @@ class TreeWidget(QtWidgets.QTreeWidget):
                     if child.childCount():
                         working_data.extend(get_data(child, retain_structure=retain_structure))
                     else:
-                        if child.entry[1] != 0xFFFFFFFFFFFFFFFF:
+                        if child.entry[1] != CHANNEL_GROUP:
                             working_data.append(
                                 {
                                     "name": child.name,
@@ -389,7 +389,7 @@ class TreeWidget(QtWidgets.QTreeWidget):
                             )
 
             else:
-                if item.entry is not None and item.entry[1] != 0xFFFFFFFFFFFFFFFF:
+                if item.entry is not None and item.entry[1] != CHANNEL_GROUP:
                     data.append(
                         {
                             "name": item.name,

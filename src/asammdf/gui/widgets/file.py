@@ -16,7 +16,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ... import mdf as mdf_module
 from ... import tool
 from ...blocks.options import get_global_option
-from ...blocks.utils import extract_encryption_information, extract_xml_comment, Terminated
+from ...blocks.utils import CHANNEL_GROUP, extract_encryption_information, extract_xml_comment, Terminated
 from ...blocks.v4_blocks import AttachmentBlock, FileHistory, HeaderBlock
 from ...blocks.v4_blocks import TextBlock as TextV4
 from ...blocks.v4_constants import (
@@ -613,9 +613,9 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
         iterator = QtWidgets.QTreeWidgetItemIterator(widget)
         signals = set()
 
-        if widget.mode == "Internal file structure":
+        if widget.mode in ("Internal file structure", "Virtual groups"):
             while item := iterator.value():
-                if item.entry[1] != 0xFFFFFFFFFFFFFFFF:
+                if item.entry[1] != CHANNEL_GROUP:
                     if item.checkState(0) == QtCore.Qt.CheckState.Checked:
                         signals.add(item.entry)
 
@@ -674,7 +674,7 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
 
             items = []
             for i, group in enumerate(self.mdf.groups):
-                entry = i, 0xFFFFFFFFFFFFFFFF
+                entry = i, CHANNEL_GROUP
 
                 channel_group = MinimalTreeItem(entry, origin_uuid=self.uuid)
 
@@ -735,6 +735,82 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
                     origin_uuid=self.uuid,
                     version=self.mdf.version,
                 )
+
+            widget.addTopLevelItems(items)
+
+        elif widget.mode == "Virtual groups":
+            search_name.setVisible(False)
+            search_bus.setVisible(False)
+
+            items = []
+            for i, virtual_group in enumerate(self.mdf.virtual_groups.values()):
+                entry = i, CHANNEL_GROUP
+                
+                channel_group = MinimalTreeItem(entry, origin_uuid=self.uuid)
+
+                idx = self.mdf.virtual_groups_map[virtual_group.groups[0]]
+                group = self.mdf.groups[idx]
+
+                comment = extract_xml_comment(group.channel_group.comment)
+
+                if source := group.channel_group.acq_source:
+                    if source.bus_type == BUS_TYPE_CAN:
+                        ico = ":/bus_can.png"
+                    elif source.bus_type == BUS_TYPE_LIN:
+                        ico = ":/bus_lin.png"
+                    elif source.bus_type == BUS_TYPE_ETHERNET:
+                        ico = ":/bus_eth.png"
+                    elif source.bus_type == BUS_TYPE_USB:
+                        ico = ":/bus_usb.png"
+                    elif source.bus_type == BUS_TYPE_FLEXRAY:
+                        ico = ":/bus_flx.png"
+                    else:
+                        ico = None
+
+                    channel_group.setIcon(0, StaticIcons.icon(ico))
+
+                if self.display_cg_name:
+                    acq_name = getattr(group.channel_group, "acq_name", "")
+                    if acq_name:
+                        base_name = f"Virtual Group {i} {acq_name}"
+                    else:
+                        base_name = f"Virtual Group {i}"
+                    if comment and acq_name != comment:
+                        name = base_name + f" ({comment})"
+                    else:
+                        name = base_name
+
+                else:
+                    base_name = f"Channel group {i}"
+                    if comment:
+                        name = base_name + f" ({comment})"
+                    else:
+                        name = base_name
+
+                channel_group.setText(0, name)
+                channel_group.setText(1, f'{group.channel_group.cycles_nr} samples')
+                channel_group.setIcon(0, utils.StaticIcons.icon("group"))
+                channel_group.setFlags(
+                    channel_group.flags()
+                    | QtCore.Qt.ItemFlag.ItemIsAutoTristate
+                    | QtCore.Qt.ItemFlag.ItemIsUserCheckable
+                )
+
+                if group.channel_group.cycles_nr:
+                    channel_group.setForeground(0, QtGui.QBrush(QtGui.QColor(GREEN)))
+                    channel_group.setForeground(1, QtGui.QBrush(QtGui.QColor(GREEN)))
+                items.append(channel_group)
+
+                for idx in virtual_group.groups:
+                    group = self.mdf.groups[idx]
+
+                    add_children(
+                        channel_group,
+                        group.channels,
+                        signals,
+                        origin_uuid=self.uuid,
+                        version=self.mdf.version,
+                    )
 
             widget.addTopLevelItems(items)
 
@@ -1657,7 +1733,7 @@ MultiRasterSeparator;&
 
     def show_info(self, item, column):
         group_index, index = item.entry
-        if index == 0xFFFFFFFFFFFFFFFF:
+        if index == CHANNEL_GROUP:
             group = self.mdf.groups[group_index]
 
             msg = ChannelGroupInfoDialog(self.mdf, group, group_index, self)

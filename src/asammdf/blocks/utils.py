@@ -45,6 +45,7 @@ from .options import GLOBAL_OPTIONS
 from .types import StrPath
 
 NOT_FOUND = 0xFFFFFFFF
+CHANNEL_GROUP = 0xFFFFFFFFFFFFFFFF
 
 
 class Terminated(Exception):

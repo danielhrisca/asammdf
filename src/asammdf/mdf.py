@@ -1082,7 +1082,7 @@ class MDF:
             raise MdfException("Attachments are only supported in MDF4 files")
         return self._mdf.extract_attachment(index=index, password=password)
 
-    def convert(self, version: str | Version, progress: Any | None = None) -> "MDF":
+    def convert(self, version: str | Version, progress: Any | None = None, **kwargs) -> "MDF":
         """Convert `MDF` to other version.
 
         Parameters
@@ -1107,7 +1107,8 @@ class MDF:
             out = self._convert_mf4_fast(version, progress)
 
         else:
-            out = MDF(version=version, **self._mdf._kwargs)
+            kwargs = {**self._mdf._kwargs, **kwargs}
+            out = MDF(version=version, **kwargs)
 
             out.configure(from_other=self)
 

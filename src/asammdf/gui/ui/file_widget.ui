@@ -106,6 +106,11 @@
                <string>Selected channels only</string>
               </property>
              </item>
+             <item>
+              <property name="text">
+               <string>Virtual groups</string>
+              </property>
+             </item>
             </widget>
            </item>
            <item>
@@ -539,7 +544,7 @@
            <rect>
             <x>0</x>
             <y>0</y>
-            <width>317</width>
+            <width>246</width>
             <height>652</height>
            </rect>
           </property>

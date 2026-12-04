@@ -235,7 +235,7 @@ class MDF4(MDF_Common[Group]):
         Remove source from channel names ("Speed\XCP3" -> "Speed").
     compact_vlsd (False) : bool, optional
         Use slower method to save the exact sample size for VLSD channels.
-    column_storage : bool, default True
+    column_storage : bool, default False
         Use column storage for MDF version >= 4.20.
     password : bytes | str, optional
         Use this password to decode encrypted attachments.
@@ -415,6 +415,15 @@ class MDF4(MDF_Common[Group]):
             self.identification = FileIdentificationBlock(version=version)
             self.version: str = version
             self.supports_virtual_channels = self.version >= "4.10"
+            if self.version >= "4.20":
+                self._column_storage = self._kwargs.get("column_storage", False)
+                if self._column_storage:
+                    self._use_ld_blocks = True
+                else:
+                    self._use_ld_blocks = self._kwargs.get("use_ld_blocks", False)
+            else:
+                self._column_storage = False
+                self._use_ld_blocks = False
 
             self.name = Path("__new__.mf4")
 
@@ -2371,6 +2380,7 @@ class MDF4(MDF_Common[Group]):
             "samples_byte_nr": 0,
             "flags": v4c.FLAG_CG_REMOTE_MASTER if remote_master_index is not None else 0,
             "cg_master_index": remote_master_index,
+            "path_separator": ord("."),
         }
         gp.channel_group = ChannelGroup(**cg_kwargs)
         gp.channel_group.acq_name = acq_name
@@ -3554,22 +3564,16 @@ class MDF4(MDF_Common[Group]):
 
                     match signal.source.bus_type:
                         case v4c.BUS_TYPE_CAN:
-                            grp.channel_group.path_separator = 46
                             grp.channel_group.acq_name = "CAN"
                         case v4c.BUS_TYPE_FLEXRAY:
-                            grp.channel_group.path_separator = 46
                             grp.channel_group.acq_name = "FLEXRAY"
                         case v4c.BUS_TYPE_ETHERNET:
-                            grp.channel_group.path_separator = 46
                             grp.channel_group.acq_name = "ETHERNET"
                         case v4c.BUS_TYPE_K_LINE:
-                            grp.channel_group.path_separator = 46
                             grp.channel_group.acq_name = "K_LINE"
                         case v4c.BUS_TYPE_MOST:
-                            grp.channel_group.path_separator = 46
                             grp.channel_group.acq_name = "MOST"
                         case v4c.BUS_TYPE_LIN:
-                            grp.channel_group.path_separator = 46
                             grp.channel_group.acq_name = "LIN"
         else:
             if is_bus_event:
@@ -10097,8 +10101,6 @@ class MDF4(MDF_Common[Group]):
 
                         payload = bus_data_bytes[idx]
                         t = bus_t[idx]
-
-                        print(payload, payload.shape)
 
                         extracted_signals = bus_logging_utils.extract_mux(payload, frame, msg_id, bus, t, raw=True)
 

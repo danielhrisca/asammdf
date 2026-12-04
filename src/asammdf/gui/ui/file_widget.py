@@ -65,6 +65,7 @@ class Ui_file_widget(object):
         self.channel_view.addItem("")
         self.channel_view.addItem("")
         self.channel_view.addItem("")
+        self.channel_view.addItem("")
         self.channel_view.setObjectName(u"channel_view")
 
         self.channels_layout.addWidget(self.channel_view)
@@ -273,7 +274,7 @@ class Ui_file_widget(object):
         self.scrollArea.setWidgetResizable(True)
         self.scrollAreaWidgetContents = QWidget()
         self.scrollAreaWidgetContents.setObjectName(u"scrollAreaWidgetContents")
-        self.scrollAreaWidgetContents.setGeometry(QRect(0, 0, 317, 652))
+        self.scrollAreaWidgetContents.setGeometry(QRect(0, 0, 246, 652))
         self.verticalLayout_4 = QVBoxLayout(self.scrollAreaWidgetContents)
         self.verticalLayout_4.setSpacing(1)
         self.verticalLayout_4.setObjectName(u"verticalLayout_4")
@@ -1113,6 +1114,7 @@ class Ui_file_widget(object):
         self.channel_view.setItemText(0, QCoreApplication.translate("file_widget", u"Natural sort", None))
         self.channel_view.setItemText(1, QCoreApplication.translate("file_widget", u"Internal file structure", None))
         self.channel_view.setItemText(2, QCoreApplication.translate("file_widget", u"Selected channels only", None))
+        self.channel_view.setItemText(3, QCoreApplication.translate("file_widget", u"Virtual groups", None))
 
         self.channels_search_name.setPlaceholderText(QCoreApplication.translate("file_widget", u"channel pattern", None))
         self.channels_search_bus.setPlaceholderText(QCoreApplication.translate("file_widget", u"source pattern", None))
