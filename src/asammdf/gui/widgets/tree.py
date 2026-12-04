@@ -10,9 +10,10 @@ import numpy as np
 from pyqtgraph import functions as fn
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ...blocks import v4_constants as v4c
 from ...blocks.conversion_utils import conversion_transfer, from_dict, to_dict
 from ...blocks.utils import NOT_FOUND
-from ...blocks.v4_blocks import Channel
+from ...blocks.v4_blocks import Channel, ChannelArrayBlock
 from ...signal import Signal
 from .. import utils
 from ..dialogs.advanced_search import AdvancedSearch
@@ -89,6 +90,9 @@ def add_children(
         child.setToolTip(0, f"{ch.name} @ group {ch.group}, index {ch.index}")
 
         if version >= "4.00":
+            if ch.channel_type in v4c.MASTER_TYPES:
+                child.setText(1, 'master channel')
+
             if ch.composition:
                 if all(isinstance(dep, Channel) for dep in ch.composition):
                     child.setIcon(0, utils.StaticIcons.icon("structure"))
@@ -122,6 +126,12 @@ def add_children(
 
                 else:
                     child.setIcon(0, utils.StaticIcons.icon("array"))
+                    axes = []
+                    for dep in [dep for dep in ch.composition if isinstance(dep, ChannelArrayBlock)]:
+                        axes.extend(dep.get_axes_information())
+                    shape = tuple(str(axis["size"]) for axis in axes)
+                    child.setText(1, ' x '.join(shape) + ' elements array')
+                    
                     if ch.components:
                         if widget is None:
                             grand_children = add_children(
