@@ -1685,7 +1685,9 @@ class TestMDF4(unittest.TestCase):
             start = mdf._mdf._tempfile.seek(0, 2)
             mdf.append(df)
             # one record per row: float64 time and float64 value
-            self.assertEqual(mdf._mdf._tempfile.seek(0, 2) - start, 1000 * 16)
+            block = mdf._mdf.groups[0].data_blocks[0]
+            self.assertEqual(block.original_size, 1000 * 16)
+            self.assertEqual(mdf._mdf._tempfile.seek(0, 2) - start, block.compressed_size)
 
     def test_save_with_data_block_limit(self) -> None:
         """Regression for #1298: save must tolerate DataBlockInfo.block_limit.

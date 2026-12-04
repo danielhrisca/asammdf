@@ -2290,14 +2290,7 @@ class MDF4(MDF_Common[Group]):
         if isinstance(signals, Signal):
             signals = [signals]
         elif isinstance(signals, DataFrame):
-            self._append_dataframe(
-                signals,
-                acq_name=acq_name,
-                acq_source=source_block,
-                comment=comment,
-                units=units,
-            )
-            return None
+            signals = self._prepare_dataframe_for_append(signals, units)
 
         if not signals:
             return None
@@ -4192,249 +4185,53 @@ class MDF4(MDF_Common[Group]):
 
         return initial_dg_cntr
 
-    def _append_dataframe(
+    def _prepare_dataframe_for_append(
         self,
         df: DataFrame,
-        acq_name: str | None = None,
-        acq_source: SourceInformation | None = None,
-        comment: str = "",
         units: dict[str, str] | None = None,
     ) -> None:
         """Append a new data group from a pandas DataFrame."""
         units = units or {}
 
         if df.shape == (0, 0):
-            return
+            return []
 
         t: NDArray[Any] = df.index.values
         index_name = df.index.name
-        time_name = index_name if isinstance(index_name, str) and index_name else "time"
-        sync_type = v4c.SYNC_TYPE_TIME
-        time_unit = "s"
+        if isinstance(index_name, str):
+            master_metadata = index_name, v4c.SYNC_TYPE_TIME
+        else:
+            master_metadata = "time", v4c.SYNC_TYPE_TIME
 
-        dg_cntr = len(self.groups)
+        signals = []
 
-        gp = Group(DataGroup(), index=dg_cntr)
-        gp_channels = gp.channels
-        gp_sig_types = gp.signal_types = []
-
-        cycles_nr = len(t)
-
-        # channel group
-        cg_kwargs: ChannelGroupKwargs = {"cycles_nr": cycles_nr, "samples_byte_nr": 0}
-        gp.channel_group = ChannelGroup(**cg_kwargs)
-        gp.channel_group.acq_name = acq_name
-        gp.channel_group.acq_source = acq_source
-        gp.channel_group.comment = comment
-
-        self.groups.append(gp)
-
-        fields: list[NDArray[Any]] = []
-        types: list[DTypeLike | tuple[str, np.dtype[Any], tuple[int, ...]]] = []
-        offset = 0
-        field_names = UniqueDB()
-
-        # setup all blocks related to the time master channel
-
-        file = self._tempfile
-        tell = file.tell
-        seek = file.seek
-
-        seek(0, 2)
-
-        virtual_group = VirtualChannelGroup()
-        self.virtual_groups[dg_cntr] = virtual_group
-        self.virtual_groups_map[dg_cntr] = dg_cntr
-        virtual_group.groups.append(dg_cntr)
-        virtual_group.cycles_nr = cycles_nr
-
-        # time channel
-        t_type, t_size = fmt_to_datatype_v4(t.dtype, t.shape)
-        cn_kwargs: ChannelKwargs = {
-            "channel_type": v4c.CHANNEL_TYPE_MASTER,
-            "data_type": t_type,
-            "sync_type": sync_type,
-            "byte_offset": 0,
-            "bit_offset": 0,
-            "bit_count": t_size,
-            "min_raw_value": t[0] if cycles_nr else 0,
-            "max_raw_value": t[-1] if cycles_nr else 0,
-            "lower_limit": t[0] if cycles_nr else 0,
-            "upper_limit": t[-1] if cycles_nr else 0,
-            "flags": v4c.FLAG_PHY_RANGE_OK | v4c.FLAG_VAL_RANGE_OK,
-            "dtype": t.dtype,
-        }
-        ch = Channel(**cn_kwargs)
-        ch.unit = time_unit
-        ch.name = time_name
-        name = time_name
-        entry = gp_channels.add(ch)
-
-        self.channels_db.add(name, entry)
-        self.masters_db[dg_cntr] = 0
-
-        fields.append(t)
-        types.append((name, t.dtype))
-        field_names.get_unique_name(name)
-
-        offset += t_size // 8
-
-        gp_sig_types.append(0)
-
-        for signal in df.columns:
-            if index_name == signal:
+        for name in df.columns:
+            if index_name == name:
                 continue
 
-            sig: Series[Any] = df[signal]
-            name = signal
+            sig: Series[Any] = df[name]
 
-            sig_type = v4c.SIGNAL_TYPE_SCALAR
-            if sig.dtype.kind in "SV":
-                sig_type = v4c.SIGNAL_TYPE_STRING
-
-            gp_sig_types.append(sig_type)
-
-            # first add the signals in the simple signal list
-            if sig_type == v4c.SIGNAL_TYPE_SCALAR:
-                # compute additional byte offset for large records size
-                if sig.dtype.kind == "O":
-                    # to_numpy(dtype=str) cuts pyarrow backed text with missing values to one character
-                    try:
-                        array = encode(sig.to_numpy().astype(str), "utf-8")
-                    except UnicodeDecodeError:
-                        # bytes columns are documented as utf-8, other bytes still raise UnicodeDecodeError
-                        array = encode(decode(sig.to_numpy().astype(bytes), "utf-8"), "utf-8")
-                else:
-                    array = sig.to_numpy()
-
-                s_type, s_size = fmt_to_datatype_v4(array.dtype, array.shape)
-                if sig.dtype.kind == "O":
-                    # fmt_to_datatype_v4 maps "S" to latin-1, but these bytes are utf-8
-                    s_type = v4c.DATA_TYPE_STRING_UTF_8
-
-                byte_size = s_size // 8 or 1
-
-                channel_type = v4c.CHANNEL_TYPE_VALUE
-                data_block_addr = 0
-                sync_type = v4c.SYNC_TYPE_NONE
-
-                cn_kwargs = {
-                    "channel_type": channel_type,
-                    "sync_type": sync_type,
-                    "bit_count": s_size,
-                    "byte_offset": offset,
-                    "bit_offset": 0,
-                    "data_type": s_type,
-                    "dtype": np.dtype((array.dtype, array.shape[1:])),
-                }
-
-                ch = Channel(**cn_kwargs)
-                ch.name = name
-                ch.unit = units.get(name, "")
-
-                entry = gp_channels.add(ch)
-
-                offset += byte_size
-
-                self.channels_db.add(name, entry)
-
-                field_name = field_names.get_unique_name(name)
-
-                fields.append(array)
-                types.append((field_name, array.dtype, array.shape[1:]))
-
-            elif sig_type == v4c.SIGNAL_TYPE_STRING:
+            if sig.dtype.kind == "O":
+                # to_numpy(dtype=str) cuts pyarrow backed text with missing values to one character
+                try:
+                    array = encode(sig.to_numpy().astype(str), "utf-8")
+                except UnicodeDecodeError:
+                    # bytes columns are documented as utf-8, other bytes still raise UnicodeDecodeError
+                    array = encode(decode(sig.to_numpy().astype(bytes), "utf-8"), "utf-8")
+            else:
                 array = sig.to_numpy()
 
-                offsets = arange(len(array), dtype=uint64) * (array.dtype.itemsize + 4)
-
-                values = [full(len(array), array.dtype.itemsize, dtype=uint32), array]
-
-                types_: list[DTypeLike] = [("", uint32), ("", array.dtype)]
-
-                data = np.rec.fromarrays(values, dtype=types_)
-
-                data_size = len(data) * data.itemsize
-                if data_size:
-                    data_addr = tell()
-                    info = SignalDataBlockInfo(
-                        address=data_addr,
-                        compressed_size=data_size,
-                        original_size=data_size,
-                        location=v4c.LOCATION_TEMPORARY_FILE,
-                    )
-                    sdata = [info]
-                    data.tofile(file)
-                else:
-                    data_addr = 0
-                    sdata = None
-
-                # compute additional byte offset for large records size
-                byte_size = 8
-                cn_kwargs = {
-                    "channel_type": v4c.CHANNEL_TYPE_VLSD,
-                    "bit_count": 64,
-                    "byte_offset": offset,
-                    "bit_offset": 0,
-                    "data_type": v4c.DATA_TYPE_STRING_UTF_8,
-                    "min_raw_value": 0,
-                    "max_raw_value": 0,
-                    "lower_limit": 0,
-                    "upper_limit": 0,
-                    "flags": 0,
-                    "dtype": np.dtype("<u8"),
-                }
-
-                ch = Channel(**cn_kwargs)
-                ch.name = name
-                ch.unit = units.get(name, "")
-                ch.signal_data = sdata
-
-                entry = gp_channels.add(ch)
-
-                offset += byte_size
-
-                self.channels_db.add(name, entry)
-
-                field_name = field_names.get_unique_name(name)
-
-                fields.append(offsets)
-                types.append((field_name, uint64))
-
-        virtual_group.record_size = offset
-        virtual_group.cycles_nr = cycles_nr
-
-        gp.channel_group.cycles_nr = cycles_nr
-        gp.channel_group.samples_byte_nr = offset
-
-        # data block
-        gp.sorted = True
-
-        samples: NDArray[Any]
-        if df.shape[0]:
-            samples = np.rec.fromarrays(fields, dtype=np.dtype(types))
-        else:
-            samples = np.array([])
-
-        size = len(samples) * samples.itemsize
-        if size:
-            data_address = self._tempfile.tell()
-            gp.data_location = v4c.LOCATION_TEMPORARY_FILE
-
-            samples.tofile(self._tempfile)
-
-            gp.data_blocks.append(
-                DataBlockInfo(
-                    address=data_address,
-                    block_type=v4c.DT_BLOCK,
-                    original_size=size,
-                    compressed_size=size,
-                    param=0,
-                    location=v4c.LOCATION_TEMPORARY_FILE,
-                )
+            signal = Signal(
+                array,
+                t,
+                name=name,
+                unit=units.get(name, ""),
+                master_metadata=master_metadata,
             )
-        else:
-            gp.data_location = v4c.LOCATION_TEMPORARY_FILE
+
+            signals.append(signal)
+
+        return signals
 
     def _append_structure(
         self,
