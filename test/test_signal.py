@@ -6,7 +6,7 @@ import numpy as np
 from asammdf import Signal
 from asammdf.blocks.conversion_utils import from_dict
 from asammdf.blocks.utils import MdfException
-from asammdf.signal import convert
+from asammdf.signal import convert, has_conversion
 
 
 class TestSignal(unittest.TestCase):
@@ -21,9 +21,6 @@ class TestSignal(unittest.TestCase):
 
         self.assertEqual(converted.shape, (3, 2))
         self.assertEqual(converted["state"].tolist(), [[b"Off", b"On"], [b"On", b"On"], [b"Off", b"Off"]])
-
-        from asammdf.signal import has_conversion
-
         self.assertTrue(has_conversion(samples.dtype))
 
     def test_init_empty(self) -> None:
