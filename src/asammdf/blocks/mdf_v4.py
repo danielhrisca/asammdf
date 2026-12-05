@@ -2539,7 +2539,7 @@ class MDF4(MDF_Common[Group]):
             if not self._use_ld_blocks:
                 fields.append((bytes_array, invalidation_bytes_nr))
 
-            for ch in gp.channels:
+            for ch in gp.channels.all():
                 if ch.flags & v4c.FLAG_CN_INVALIDATION_PRESENT:
                     if (pos_invalidation_bit := ch.pos_invalidation_bit) == InvalidationArray.ORIGIN_UNKNOWN[1]:
                         ch.pos_invalidation_bit = _unknown_pos_map.popleft()
