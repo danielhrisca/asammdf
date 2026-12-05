@@ -6634,7 +6634,7 @@ class MDF4(MDF_Common[Group]):
             for gp_index in groups:
                 group = self.groups[gp_index]
 
-                included_channels = set(group.channels.primary_channels())
+                included_channels = set(group.channels.primary_channels() if minimal else group.channels.all_channels())
                 master_index = self.masters_db.get(gp_index, None)
                 if master_index is not None:
                     included_channels.remove(master_index)

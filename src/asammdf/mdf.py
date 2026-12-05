@@ -5860,7 +5860,7 @@ class MDF:
 
                     channels = [
                         (None, gp_index, ch_index)
-                        for gp_index, channel_indexes in self.included_channels(group_index)[group_index].items()
+                        for gp_index, channel_indexes in self.included_channels(group_index, minimal=False)[group_index].items()
                         for ch_index in channel_indexes
                     ]
                     signals = self.select(
@@ -6348,7 +6348,7 @@ class MDF:
 
             channels = [
                 (None, gp_index, ch_index)
-                for gp_index, channel_indexes in self.included_channels(virtual_group_index)[
+                for gp_index, channel_indexes in self.included_channels(virtual_group_index, minimal=False)[
                     virtual_group_index
                 ].items()
                 for ch_index in channel_indexes

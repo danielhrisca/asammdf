@@ -1116,6 +1116,9 @@ class ChannelsStore:
         for channel, primary in self._channels.values():
             yield channel 
 
+    def all_channels(self):
+        return list(self._channels)
+
     def clear(self):
         self._channels.clear()
         self._last = None
