@@ -25,6 +25,7 @@ from .utils import (
     get_fields,
     get_fmt_v3,
     get_text_v3,
+    is_plain_formula,
     lookup_keys,
     MdfException,
     NoRecordInfo,
@@ -1755,7 +1756,9 @@ address: {hex(self.address)}
                 NaN = np.nan
                 new_values = evaluate(self.formula)
             except:
-                if lambdify is not None and symbols is not None:
+                if lambdify is not None and not is_plain_formula(self.formula, "X1"):
+                    logger.warning(f"Unsupported conversion formula {self.formula!r}, the raw values are used")
+                elif lambdify is not None and symbols is not None:
                     X_symbol = symbols("X1")
                     expr = lambdify(
                         X_symbol,

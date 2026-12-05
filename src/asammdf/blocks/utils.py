@@ -1,5 +1,6 @@
 """asammdf utility functions and classes"""
 
+import ast
 from collections import namedtuple
 from collections.abc import Buffer, Callable, Iterator
 from functools import lru_cache
@@ -1727,6 +1728,44 @@ def lookup_keys(keys: list[Any]) -> NDArray[Any]:
     if all(-(2**63) <= key < 2**63 and key % 1 == 0 for key in keys):
         return np.array([int(key) for key in keys], dtype="<i8")
     return np.array(keys)
+
+
+# the functions numexpr knows, plus the short names of the inverse functions, ln and pow, which sympy maps to NumPy
+FORMULA_FUNCTIONS: Final = frozenset(
+    "abs arccos arccosh arcsin arcsinh arctan arctan2 arctanh ceil complex conj contains copy copysign cos cosh exp "
+    "expm1 floor fmod hypot imag isfinite isinf isnan log log10 log1p log2 max maximum min minimum nextafter ones_like "
+    "prod real round sign signbit sin sinh sqrt sum tan tanh trunc where "
+    "acos acosh asin asinh atan atan2 atanh ln pow".split()
+)
+
+
+def is_plain_formula(formula: str, variable: str) -> bool:
+    """Check that a conversion formula holds only numbers, the variable, ``INF``, ``NaN``,
+    operators and calls of ``FORMULA_FUNCTIONS``.
+
+    ``sympy.lambdify`` runs the text it gets as Python code, so formula text read from a file
+    must pass this check first.
+    """
+    try:
+        # sympify removes line breaks before parsing, so check the same text
+        tree = ast.parse(formula.replace("\n", "").strip(), mode="eval")
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    names = FORMULA_FUNCTIONS | {variable, "INF", "NaN"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            if node.id not in names:
+                return False
+        elif isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name) or node.func.id not in FORMULA_FUNCTIONS or node.keywords:
+                return False
+        elif isinstance(node, ast.Constant):
+            if not isinstance(node.value, (int, float, complex)):
+                return False
+        # operator nodes and the Load context are not ast.expr and need no check
+        elif isinstance(node, ast.expr) and not isinstance(node, (ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare)):
+            return False
+    return True
 
 
 def _csv_int2bin(val: int) -> str:

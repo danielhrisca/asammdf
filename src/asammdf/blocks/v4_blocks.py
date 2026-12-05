@@ -47,6 +47,7 @@ from .utils import (
     get_text_v4,
     handle_incomplete_block,
     is_file_like,
+    is_plain_formula,
     lookup_keys,
     MdfException,
     NoRecordInfo,
@@ -3921,11 +3922,14 @@ class ChannelConversion(_ChannelConversionBase):
                 NaN = np.nan
                 new_values = evaluate(self.formula.replace("X1", "X"))
             except:
-                if lambdify is not None:
+                formula = self.formula.replace("X1", "X")
+                if lambdify is not None and not is_plain_formula(formula, "X"):
+                    logger.warning(f"Unsupported conversion formula {formula!r}, the raw values are used")
+                elif lambdify is not None:
                     X_symbol = symbols("X")
                     expr = lambdify(
                         X_symbol,
-                        self.formula.replace("X1", "X"),
+                        formula,
                         modules=[{"INF": np.inf, "NaN": np.nan}, "numpy"],
                         dummify=False,
                         cse=True,
