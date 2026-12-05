@@ -221,6 +221,35 @@ class TestMDF4(unittest.TestCase):
                         np.testing.assert_array_equal(signal.samples, reference.samples, strict=True)
                         np.testing.assert_array_equal(signal.timestamps, reference.timestamps, strict=True)
 
+    def test_invalidation_bit_outside_invalidation_bytes(self) -> None:
+        timestamps = np.arange(5, dtype=np.float64)
+        samples = np.arange(5, dtype=np.int16)
+        invalid = np.array([False, True, False, True, False])
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(samples, timestamps, name="masked", invalidation_bits=invalid))
+            path = mdf.save(Path(self.tempdir.name) / "invalidation_bit_outside.mf4", overwrite=True)
+        with MDF(path) as mdf:
+            address = next(ch.address for ch in mdf.groups[0].channels if ch.name == "masked")
+
+        # point cn_inval_bit_pos past the single invalidation byte of the record
+        data = bytearray(path.read_bytes())
+        links_nr = struct.unpack_from("<Q", data, address + 16)[0]
+        struct.pack_into("<I", data, address + 24 + 8 * links_nr + 16, 0xFFFF0004)
+        path.write_bytes(data)
+
+        for large_file in (False, True):
+            with (
+                self.subTest(large_file=large_file),
+                MDF(path) as mdf,
+                patch("asammdf.blocks.mdf_v4.validate_blocks", return_value=large_file),
+                patch("asammdf.mdf.validate_blocks", return_value=large_file),
+                self.assertLogs("asammdf", "WARNING") as logs,
+            ):
+                for signal in mdf.get("masked"), mdf.select(["masked"], validate=True)[0]:
+                    np.testing.assert_array_equal(signal.samples, samples, strict=True)
+                    np.testing.assert_array_equal(signal.timestamps, timestamps, strict=True)
+            self.assertIn("Invalidation bit position 4294901764 is outside", logs.output[0])
+
     def test_invalidation_buffers_are_released(self) -> None:
         cycles = 100_000
         timestamps = np.arange(cycles, dtype=np.float64)

@@ -2202,8 +2202,16 @@ class MDF4(MDF_Common[Group]):
 
         key = (group_index, offset, _count, pos_invalidation_bit)
         if key not in self._invalidation_cache:
+            invalidation_bytes_nr = group.channel_group.invalidation_bytes_nr
+            if invalidation_bytes_nr and not 0 <= pos_invalidation_bit < invalidation_bytes_nr * 8:
+                logger.warning(
+                    f"Invalidation bit position {pos_invalidation_bit} is outside the {invalidation_bytes_nr} "
+                    f"invalidation bytes of group {group_index}, the invalidation bits are ignored"
+                )
+                # read it like a group without invalidation bytes, where all samples are valid
+                invalidation_bytes_nr = 0
             inv = get_invalidation_bits_array(
-                invalidation_bytes, group.channel_group.invalidation_bytes_nr, pos_invalidation_bit, _count, one_piece
+                invalidation_bytes, invalidation_bytes_nr, pos_invalidation_bit, _count, one_piece
             )
             if inv is None:
                 self._invalidation_cache[key] = None
@@ -4750,6 +4758,11 @@ class MDF4(MDF_Common[Group]):
                     and not self._from_filelike
                     and not channel.signal_data
                     and channel.record_info is not NoRecordInfo
+                    # the regular path warns about an invalidation bit outside the invalidation bytes
+                    and not (
+                        channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT
+                        and 0 < grp.channel_group.invalidation_bytes_nr * 8 <= channel.pos_invalidation_bit
+                    )
                     and (
                         not master_is_required
                         or (master_is_required and master_index is not None and grp.channels[master_index].record_info is not NoRecordInfo)
@@ -4771,13 +4784,8 @@ class MDF4(MDF_Common[Group]):
                         channel_dtype, byte_size, byte_offset, bit_offset = info = typing.cast(
                             tuple[np.dtype[Any], int, int, int], master_channel.record_info
                         )
-                        signals.append(
-                            (
-                                byte_offset, 
-                                byte_size, 
-                                master_channel.pos_invalidation_bit if master_channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT else -1
-                            )
-                        )
+                        # the master invalidation bits are not used
+                        signals.append((byte_offset, byte_size, -1))
                         channels.append(master_channel)
                         info_rec.append(info)
 

@@ -1371,6 +1371,13 @@ static PyObject *get_invalidation_bits_array(PyObject *self, PyObject *args)
     }
 
     if ((invalidation_size >0) && (size >0)) {
+      // the bit must lie inside the invalidation bytes of a record
+      if ((invalidation_pos < 0) || (invalidation_pos / 8 >= invalidation_size)) {
+        PyErr_Format(PyExc_ValueError, "invalidation bit position %zd is outside the %zd invalidation bytes",
+                     invalidation_pos, invalidation_size);
+        return NULL;
+      }
+
       count = size / invalidation_size;
 
       byte_offset = invalidation_pos / 8;
@@ -2127,7 +2134,7 @@ typedef struct InfoBlock {
 typedef struct SignalInfo {
   int64_t byte_offset;
   int64_t byte_count;
-  int32_t invalidation_bit_position;
+  int64_t invalidation_bit_position;
   uint8_t *data;
   PyObject *obj;
 } SignalInfo, *PtrSignalInfo;
@@ -2875,7 +2882,7 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
   Py_ssize_t isize = 0, offset = 0, out_size;
   int is_list;
   int64_t byte_offset, byte_count, new_cycles, max_compressed=0, record_offset=0;
-  int32_t invalidation_bit_position;
+  int64_t invalidation_bit_position;
 
   PtrInfoBlock block_info;
   InfoBlock info_block;
@@ -2938,12 +2945,24 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
       if (PyList_Check(obj)) {
         byte_offset = PyLong_AsLongLong(PyList_GetItem(obj, 0));
         byte_count = PyLong_AsLongLong(PyList_GetItem(obj, 1));
-        invalidation_bit_position = PyLong_AsLong(PyList_GetItem(obj, 2));
+        invalidation_bit_position = PyLong_AsLongLong(PyList_GetItem(obj, 2));
       }
       else {
         byte_offset = PyLong_AsLongLong(PyTuple_GetItem(obj, 0));
         byte_count = PyLong_AsLongLong(PyTuple_GetItem(obj, 1));
-        invalidation_bit_position = PyLong_AsLong(PyTuple_GetItem(obj, 2));
+        invalidation_bit_position = PyLong_AsLongLong(PyTuple_GetItem(obj, 2));
+      }
+
+      // a negative position means no invalidation bit, the others index the invalidation bytes and the cache
+      if (!PyErr_Occurred() && invalidation_bytes && invalidation_bit_position / 8 >= invalidation_bytes) {
+        PyErr_Format(PyExc_ValueError, "invalidation bit position %lld is outside the %zd invalidation bytes",
+                     (long long) invalidation_bit_position, invalidation_bytes);
+      }
+      if (PyErr_Occurred()) {
+        for (int j=0; j<i; j++) Py_DECREF(signal_info[j].obj);
+        free(signal_info);
+        Py_XDECREF(InvalidationArray);
+        return NULL;
       }
 
       obj = PyByteArray_FromStringAndSize(NULL, byte_count * cycles);
@@ -3184,7 +3203,7 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
             if (!origin) return NULL;
             Py_INCREF(group_index);
             PyTuple_SetItem(origin, 0, group_index);
-            PyTuple_SetItem(origin, 1, PyLong_FromLong(signal_info[i].invalidation_bit_position));
+            PyTuple_SetItem(origin, 1, PyLong_FromLongLong(signal_info[i].invalidation_bit_position));
             if (inv != Py_None) {
               inv_array = PyObject_CallFunction(
                             InvalidationArray,

@@ -4776,13 +4776,8 @@ class MDF:
             master_dtype, byte_size, byte_offset, master_bit_offset = typing.cast(
                 tuple[np.dtype[Any], int, int, int], grp.channels[master_index].record_info
             )
-            signals = [
-                (
-                    byte_offset, 
-                    byte_size, 
-                    master_channel.pos_invalidation_bit if master_channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT else -1
-                )
-            ]
+            # the master invalidation bits are not used
+            signals = [(byte_offset, byte_size, -1)]
 
             for ch_index in channel_indexes:
                 channel = grp.channels[ch_index]
@@ -4791,6 +4786,11 @@ class MDF:
                     (info := channel.record_info) is NoRecordInfo
                     or channel.signal_data
                     or channel.composition
+                    # the regular path warns about an invalidation bit outside the invalidation bytes
+                    or (
+                        channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT
+                        and 0 < grp.channel_group.invalidation_bytes_nr * 8 <= channel.pos_invalidation_bit
+                    )
                 ):
                     return self._select_fallback(
                         channels, record_offset, raw, copy_master, ignore_value2text_conversions, record_count, validate

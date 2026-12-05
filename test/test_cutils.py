@@ -102,6 +102,13 @@ class TestGetInvalidationBitsArray(unittest.TestCase):
             tracemalloc.stop()
         self.assertLess(grown, 5 * cycles)
 
+    def test_bit_outside_invalidation_bytes(self) -> None:
+        data = b"\x01\x02"  # two records of 1 invalidation byte
+        np.testing.assert_array_equal(get_invalidation_bits_array(data, 1, 1, 2, False), [False, True], strict=True)
+        for position in (-1, 8, 0xFFFF0004):
+            with self.subTest(position=position), self.assertRaisesRegex(ValueError, "invalidation bit position"):
+                get_invalidation_bits_array(data, 1, position, 2, False)
+
 
 class TestGetChannelRawBytes(unittest.TestCase):
     data = bytes(range(1, 9))  # two records of 4 bytes
@@ -133,7 +140,7 @@ class TestGetChannelRawBytesComplete(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.tempdir.cleanup()
 
-    def raw_bytes(self, byte_offset: int, byte_count: int) -> bytearray:
+    def read(self, signal: tuple[int, int, int], invalidation_bytes: int = 0) -> Any:
         block = DataBlockInfo(
             address=0,
             block_type=v4c.DT_BLOCK,
@@ -141,10 +148,11 @@ class TestGetChannelRawBytesComplete(unittest.TestCase):
             compressed_size=len(self.data),
             param=0,
         )
-        ((raw, _),) = get_channel_raw_bytes_complete(
-            [block], [(byte_offset, byte_count, -1)], self.file_name, 2, 4, 0, 0
-        )
-        return raw
+        ((raw, bits),) = get_channel_raw_bytes_complete([block], [signal], self.file_name, 2, 4, invalidation_bytes, 0)
+        return raw, bits
+
+    def raw_bytes(self, byte_offset: int, byte_count: int) -> bytearray:
+        return self.read((byte_offset, byte_count, -1))[0]
 
     def test_channel_inside_record(self) -> None:
         self.assertEqual(self.raw_bytes(1, 2), b"\x02\x03\x06\x07")
@@ -155,6 +163,17 @@ class TestGetChannelRawBytesComplete(unittest.TestCase):
     def test_channel_outside_record(self) -> None:
         # used to read the next record, and past the end of the block buffer for the last one
         self.assertEqual(self.raw_bytes(6, 2), b"\x00" * 4)
+
+    def invalidation_bits(self, position: int) -> Any:
+        # the last byte of each record is its invalidation byte, 0x04 and 0x08
+        return self.read((0, 3, position), invalidation_bytes=1)[1]
+
+    def test_invalidation_bit_outside_invalidation_bytes(self) -> None:
+        for position in (8, 0xFFFF0004):
+            with self.subTest(position=position), self.assertRaisesRegex(ValueError, "invalidation bit position"):
+                self.invalidation_bits(position)
+        with self.assertRaises(OverflowError):
+            self.invalidation_bits(2**63)
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows wait handle limit")
