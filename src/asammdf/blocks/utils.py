@@ -2193,6 +2193,7 @@ def replace_metadata(dtype, name, attribute, value, current_name=""):
             "names": [],
             "formats": [],
             "offsets": [],
+            "itemsize": dtype.itemsize,
         }
         for fname, (dt, offset, *_) in dtype.fields.items():
             new_dt["names"].append(fname)

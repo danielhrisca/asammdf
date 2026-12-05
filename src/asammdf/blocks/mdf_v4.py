@@ -2805,6 +2805,7 @@ class MDF4(MDF_Common[Group]):
 
         # add the array channel
         name = array_name = signal.name
+
         samples = signal.samples[name]
 
         metadata = array_dtype[name].metadata or array_dtype[name].base.metadata or {}
@@ -2859,9 +2860,6 @@ class MDF4(MDF_Common[Group]):
                 ch.source = new_source
 
         entry = group.channels.add(ch, primary=primary)
-
-        if signal.name == "BBB":
-            f = 8
 
         self.channels_db.add(signal.name, entry)
         for _name in ch.display_names:
@@ -2957,11 +2955,17 @@ class MDF4(MDF_Common[Group]):
             # array of structs
             samples = signal.samples[array_name]
 
-            name = samples.dtype.names[0]
-            shape = tuple(0 for _ in samples.shape[1:])
-            samples = samples[:, *shape][name]
+            if len(samples.dtype.name) > 1:
+                # direct struct fields without parent struct
+                name = array_name
+                shape = tuple(0 for _ in samples.shape[1:])
+                samples = samples[:, *shape]
 
-            name=samples.dtype.names[0]
+            else:
+
+                name = samples.dtype.names[0]
+                shape = tuple(0 for _ in samples.shape[1:])
+                samples = samples[:, *shape][name]
 
             new_signal = Signal(
                 samples,
@@ -3630,7 +3634,7 @@ class MDF4(MDF_Common[Group]):
                 name=name,
                 invalidation_bits=signal.invalidation_bits,
             )
-            
+
             match sig_type:
                 case v4c.SIGNAL_TYPE_ARRAY:
                     channel, _ = self._append_array(new_signal, gp, offset + field_info[1], inval_bits, fields, primary=False, flags=ch.flags)
@@ -5126,6 +5130,7 @@ class MDF4(MDF_Common[Group]):
         channel_values: list[NDArray[Any]] | list[list[NDArray[Any]]]
         if all(conditions):
             fast_path = True
+            
             flat_channel_values: list[NDArray[Any]] = []
             masters: list[NDArray[Any]] = []
             invalidation_arrays: list[InvalidationArray | None] = []
@@ -5137,7 +5142,7 @@ class MDF4(MDF_Common[Group]):
             for fragment in fragments:
                 bts = fragment.data
 
-                buffer = get_channel_raw_bytes(bts, record_size, byte_offset, _dtype.itemsize)
+                buffer = get_channel_raw_bytes(bts, record_size, byte_offset, _dtype.itemsize) 
 
                 flat_channel_values.append(frombuffer(buffer, dtype=_dtype))
 
@@ -5204,10 +5209,11 @@ class MDF4(MDF_Common[Group]):
             shape = (total_size, *flat_channel_values[0].shape[1:])
 
             if count > 1:
-                out = empty(shape, dtype=flat_channel_values[0].dtype)
+                out = empty(shape, dtype=_dtype)
                 vals = concatenate(flat_channel_values, out=out)
             else:
                 vals = flat_channel_values[0]
+               
         else:
             channel_values_list = typing.cast(list[list[NDArray[Any]]], channel_values)
             total_size = sum(len(_) for _ in channel_values_list[0])
@@ -6774,7 +6780,8 @@ class MDF4(MDF_Common[Group]):
 
                 self._invalidation_cache.clear()
 
-                if 1 and len(channels) >= 100:
+                if len(channels) >= 100:
+
                     # prepare the invalidation bytes for this group and fragment
                     invalidation_bytes = get_channel_raw_bytes(
                         fragment.data,
