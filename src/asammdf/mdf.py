@@ -1191,6 +1191,10 @@ class MDF:
         self._mdf._file = None
         self._mdf._tempfile = None
 
+        for group in self.groups:
+            # consume the generators so that deepcopy does not fail
+            _ = group.data_blocks
+
         out = deepcopy(self)
 
         self._mdf._mapped_file = _mapped_file
@@ -1784,6 +1788,10 @@ class MDF:
         self._mdf._mapped_file = None
         self._mdf._file = None
         self._mdf._tempfile = None
+
+        for group in self.groups:
+            # consume the generators so that deepcopy does not fail
+            _ = group.data_blocks
 
         out = deepcopy(self)
 
