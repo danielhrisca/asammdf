@@ -597,7 +597,7 @@ def get_fmt_v4(data_type: int, size: int, channel_type: int = v4c.CHANNEL_TYPE_V
             v4c.DATA_TYPE_MIME_STREAM,
             v4c.DATA_TYPE_MIME_SAMPLE,
         ):
-            if channel_type == v4c.CHANNEL_TYPE_VALUE:
+            if channel_type in (v4c.CHANNEL_TYPE_VALUE, v4c.CHANNEL_TYPE_VLSD):
                 fmt = f"({size},)u1"
             else:
                 fmt = f"<u{size}"
@@ -841,7 +841,7 @@ def fmt_to_datatype_v4(fmt: np.dtype[Any], shape: tuple[int, ...], array: bool =
                 elif size == 7:
                     data_type = v4c.DATA_TYPE_CANOPEN_DATE
                 else:
-                    data_type = v4c.DATA_TYPE_STRING_LATIN_1
+                    data_type = v4c.DATA_TYPE_BYTEARRAY
             case "b":
                 data_type = v4c.DATA_TYPE_UNSIGNED_INTEL
                 size = 1

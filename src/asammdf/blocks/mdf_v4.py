@@ -6257,7 +6257,7 @@ class MDF4(MDF_Common[Group]):
                         signal.invalidation_bits,
                     )
 
-        if channel_type == v4c.CHANNEL_TYPE_VLSD and not skip_vlsd:
+        if channel_type == v4c.CHANNEL_TYPE_VLSD and not skip_vlsd:      
             count_ = len(vals)
 
             if count_:
@@ -10565,7 +10565,7 @@ def signal_type(samples, name, flags, supports_virtual_channels):
             sig_type = v4c.SIGNAL_TYPE_VIRTUAL
         else:
             sig_type = v4c.SIGNAL_TYPE_SCALAR
-            if sig_dtype.kind in "SV":
+            if sig_dtype.kind in "SU":
                 sig_type = v4c.SIGNAL_TYPE_STRING
 
             if (
