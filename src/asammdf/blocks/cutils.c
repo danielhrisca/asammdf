@@ -48,28 +48,14 @@
 
 char err_string[1024];
 
-struct rec_info
-{
-  uint32_t id;
-  uint32_t size;
-  PyObject *mlist;
-};
-
-struct node
-{
-  struct node *next;
-  struct rec_info info;
-};
-
 
 static PyObject *sort_data_block(PyObject *self, PyObject *args)
 {
   uint64_t id_size = 0, position = 0, size;
-  uint32_t rec_size, length, rec_id;
+  uint64_t rec_size, length, rec_id;
   PyObject *signal_data, *partial_records, *record_size, *optional, *mlist;
   PyObject *bts, *key, *value, *rem = NULL;
   unsigned char *buf, *end, *orig;
-  struct node *head = NULL, *last = NULL, *item;
 
   if (!PyArg_ParseTuple(args, "OOOK|O", &signal_data, &partial_records, &record_size, &id_size, &optional))
   {
@@ -77,22 +63,7 @@ static PyObject *sort_data_block(PyObject *self, PyObject *args)
   }
   else
   {
-    Py_ssize_t pos = 0;
     position = 0;
-
-    while (PyDict_Next(record_size, &pos, &key, &value))
-    {
-      item = malloc(sizeof(struct node));
-      item->info.id = PyLong_AsUnsignedLong(key);
-      item->info.size = PyLong_AsUnsignedLong(value);
-      item->info.mlist = PyDict_GetItem(partial_records, key);
-      item->next = NULL;
-      if (last)
-        last->next = item;
-      if (!head)
-        head = item;
-      last = item;
-    }
 
     buf = (unsigned char *)PyBytes_AsString(signal_data);
     orig = buf;
@@ -105,10 +76,10 @@ static PyObject *sort_data_block(PyObject *self, PyObject *args)
       rec_id = 0;
       for (unsigned char i = 0; i < id_size; i++, buf++)
       {
-        rec_id += (*buf) << (i << 3);
+        rec_id |= (uint64_t)(*buf) << (i << 3);
       }
 
-      key = PyLong_FromUnsignedLong(rec_id);
+      key = PyLong_FromUnsignedLongLong(rec_id);
       value = PyDict_GetItem(record_size, key);
 
       if (!value)
@@ -119,7 +90,7 @@ static PyObject *sort_data_block(PyObject *self, PyObject *args)
       }
       else
       {
-        rec_size = PyLong_AsUnsignedLong(value);
+        rec_size = PyLong_AsUnsignedLongLong(value);
       }
 
       mlist = PyDict_GetItem(partial_records, key);
@@ -135,7 +106,8 @@ static PyObject *sort_data_block(PyObject *self, PyObject *args)
 
       if (rec_size)
       {
-        if (rec_size + position + id_size > size)
+        /* position + id_size < size holds inside the loop */
+        if (rec_size > size - position - id_size)
         {
           break;
         }
@@ -149,13 +121,14 @@ static PyObject *sort_data_block(PyObject *self, PyObject *args)
       }
       else
       {
-        if (4 + position + id_size > size)
+        if (4 > size - position - id_size)
         {
           break;
         }
-        rec_size = (buf[3] << 24) + (buf[2] << 16) + (buf[1] << 8) + buf[0];
+        /* the VLSD length is an unsigned 32 bit integer, so length cannot wrap in 64 bit */
+        rec_size = (uint32_t)buf[3] << 24 | (uint32_t)buf[2] << 16 | (uint32_t)buf[1] << 8 | (uint32_t)buf[0];
         length = rec_size + 4;
-        if (position + length + id_size > size)
+        if (length > size - position - id_size)
         {
           break;
         }
@@ -168,19 +141,6 @@ static PyObject *sort_data_block(PyObject *self, PyObject *args)
       position = (uint64_t)(buf - orig);
     }
 
-    while (head != NULL)
-    {
-      item = head;
-      item->info.mlist = NULL;
-
-      head = head->next;
-      item->next = NULL;
-      free(item);
-    }
-
-    head = NULL;
-    last = NULL;
-    item = NULL;
     mlist = NULL;
 
     rem = PyBytes_FromStringAndSize((const char *)(orig + position), (Py_ssize_t)(size - position));
@@ -195,10 +155,11 @@ static PyObject *sort_data_block(PyObject *self, PyObject *args)
 
 static Py_ssize_t calc_size(char *buf)
 {
-  return (unsigned char)buf[3] << 24 |
-         (unsigned char)buf[2] << 16 |
-         (unsigned char)buf[1] << 8 |
-         (unsigned char)buf[0];
+  /* the VLSD length is an unsigned 32 bit integer, Py_ssize_t is 64 bit on all built platforms */
+  return (Py_ssize_t)((uint32_t)(unsigned char)buf[3] << 24 |
+                      (uint32_t)(unsigned char)buf[2] << 16 |
+                      (uint32_t)(unsigned char)buf[1] << 8 |
+                      (uint32_t)(unsigned char)buf[0]);
 }
 
 static PyObject *extract(PyObject *self, PyObject *args)

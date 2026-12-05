@@ -11,10 +11,12 @@ import numpy as np
 from asammdf.blocks import v4_constants as v4c
 from asammdf.blocks.cutils import (
     data_block_from_arrays,
+    extract,
     get_channel_raw_bytes,
     get_channel_raw_bytes_complete,
     get_channel_raw_bytes_parallel,
     get_invalidation_bits_array,
+    sort_data_block,
 )
 from asammdf.blocks.utils import DataBlockInfo
 
@@ -203,6 +205,34 @@ class TestManyThreads(unittest.TestCase):
                 blocks, [(8, 8, -1)], file_name, cycles, 8 * count, 0, 0, count
             )
         self.assertEqual(bytes(raw), arrays[1].tobytes())
+
+
+class TestSortDataBlock(unittest.TestCase):
+    def test_vlsd_length_beyond_data(self) -> None:
+        for length in (0xFFFFFFFC, 0xFFFFFFFF):
+            data = b"\x01" + length.to_bytes(4, "little") + b"abc"
+            partial_records: dict[int, list[bytes]] = {1: []}
+            with self.subTest(length=length):
+                # the record is incomplete, all bytes stay for the next block
+                self.assertEqual(sort_data_block(data, partial_records, {1: 0}, 1, None), data)
+                self.assertEqual(partial_records, {1: []})
+
+    def test_eight_byte_record_id(self) -> None:
+        record_id = 2**32 + 1
+        partial_records: dict[int, list[bytes]] = {record_id: []}
+        data = record_id.to_bytes(8, "little") + b"ab"
+        self.assertEqual(sort_data_block(data, partial_records, {record_id: 2}, 8, None), b"")
+        self.assertEqual(partial_records, {record_id: [b"ab"]})
+
+
+class TestExtract(unittest.TestCase):
+    def test_vlsd_length_beyond_data(self) -> None:
+        for length in (0x80000000, 0xFFFFFFFC, 0xFFFFFFFF):
+            data = length.to_bytes(4, "little") + bytes(8)
+            for offsets in (None, np.array([0], dtype="<u8")):
+                for is_byte_array in (False, True):
+                    with self.subTest(length=length, offsets=offsets, is_byte_array=is_byte_array):
+                        self.assertEqual(len(extract(data, is_byte_array, offsets)), 0)
 
 
 if __name__ == "__main__":
