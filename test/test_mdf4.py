@@ -2,6 +2,7 @@
 from collections.abc import Callable
 import csv
 import importlib.util
+from io import BytesIO
 from pathlib import Path
 import struct
 import tempfile
@@ -1577,24 +1578,30 @@ class TestMDF4(unittest.TestCase):
             # the unit is the 7th link of a CNBLOCK and the 2nd link of a CCBLOCK
             unit_links = {channel.address + 24 + 6 * 8: "CNunit", conversion.address + 24 + 8: "CCunit"}
 
-        # append an MDBLOCK for each unit and point the unit link at it
-        data = bytearray(Path(outfile).read_bytes())
-        for link, tag in unit_links.items():
-            tx_address = int.from_bytes(data[link : link + 8], "little")
-            self.assertEqual(data[tx_address : tx_address + 4], b"##TX")
-            data += bytes(-len(data) % 8)
-            md_address = len(data)
-            data += bytes(TextBlock(text=f"<{tag}><TX>km/h</TX></{tag}>", meta=True))
-            data[link : link + 8] = md_address.to_bytes(8, "little")
-        Path(outfile).write_bytes(data)
+        # append an MDBLOCK for each unit and point the unit link at it,
+        # an empty <TX> element means no unit
+        original = Path(outfile).read_bytes()
+        for unit in ("km/h", ""):
+            data = bytearray(original)
+            for link, tag in unit_links.items():
+                tx_address = int.from_bytes(data[link : link + 8], "little")
+                self.assertEqual(data[tx_address : tx_address + 4], b"##TX")
+                data += bytes(-len(data) % 8)
+                md_address = len(data)
+                data += bytes(TextBlock(text=f"<{tag}><TX>{unit}</TX></{tag}>", meta=True))
+                data[link : link + 8] = md_address.to_bytes(8, "little")
+            Path(outfile).write_bytes(data)
 
-        with MDF(outfile) as mdf:
-            channel = mdf.groups[0].channels[1]
-            conversion = channel.conversion
-            assert conversion is not None
-            self.assertEqual(channel.unit, "km/h")
-            self.assertEqual(conversion.unit, "km/h")
-            self.assertEqual(mdf.get("speed").unit, "km/h")
+            # a file name is read through mmap, a file object is not
+            for source in (outfile, BytesIO(data)):
+                with MDF(source) as mdf:
+                    channel = mdf.groups[0].channels[1]
+                    conversion = channel.conversion
+                    assert conversion is not None
+                    self.assertEqual(channel.unit, unit)
+                    self.assertEqual(conversion.unit, unit)
+                    self.assertEqual(mdf.get("speed").unit, unit)
+                    self.assertEqual(mdf.select(["speed"])[0].unit, unit)
 
     def test_unit_only_in_conversion(self) -> None:
         # a NIL unit link in the CNBLOCK means the unit of the conversion rule
