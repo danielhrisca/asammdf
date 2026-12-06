@@ -2896,7 +2896,7 @@ class MDF4(MDF_Common[Group]):
                     cn_kwargs = {
                         "channel_type": v4c.CHANNEL_TYPE_VALUE,
                         "bit_count": s_size,
-                        "byte_offset": offset,
+                        "byte_offset": offset + field_info[1],
                         "bit_offset": 0,
                         "data_type": s_type,
                         "flags": 0,
@@ -2930,7 +2930,7 @@ class MDF4(MDF_Common[Group]):
                 cn_kwargs = {
                     "channel_type": v4c.CHANNEL_TYPE_VALUE,
                     "bit_count": s_size,
-                    "byte_offset": offset,
+                    "byte_offset": offset + field_info[1],
                     "bit_offset": 0,
                     "data_type": s_type,
                     "flags": 0,

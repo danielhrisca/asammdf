@@ -1175,6 +1175,26 @@ class TestMDF4(unittest.TestCase):
         expected = np.array([[0, 1, 2], [0, 1, 2], [0, 2, 4]], dtype="<f4")
         np.testing.assert_array_equal(signal.samples["axis"], expected, strict=True)
 
+    def test_appended_map_keeps_axis_values(self) -> None:
+        samples = np.rec.fromarrays(
+            [
+                np.ones((2, 2, 3), dtype="<f4"),
+                np.array([[0, 10], [0, 20]], dtype="<f4"),
+                np.array([[1, 2, 3], [1, 2, 4]], dtype="<f4"),
+            ],
+            dtype=[("map", "<f4", (2, 3)), ("x", "<f4", (2,)), ("y", "<f4", (3,))],
+        )
+
+        with MDF(version="4.10") as mdf:
+            mdf.append([Signal(samples, [0.0, 1.0], name="map")])
+            outfile = mdf.save(Path(TestMDF4.tempdir.name) / "map.mf4", overwrite=True)
+
+        with MDF(outfile) as mdf:
+            signal = mdf.get("map")
+
+        for name in samples.dtype.names:
+            np.testing.assert_array_equal(signal.samples[name], samples[name], strict=True)
+
     def test_real_channel_wider_than_128_bits(self) -> None:
         # regression test: some measurement systems store a whole array (here
         # 100 float32 values) as one REAL channel of 3200 bits without a CA
