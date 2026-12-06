@@ -5602,6 +5602,10 @@ class MDF4(MDF_Common[Group]):
                             axis_values = axis_values[axisname]
                             if len(axis_values) == 0 and cycles:
                                 axis_values = array([arange(shape[0], dtype='f8')] * cycles)
+                            elif axis_values.ndim > 1:
+                                # interval axes of a classification result have one value more than the
+                                # dimension (the class boundaries)
+                                shape = axis_values.shape[1:]
 
                         axis["ref_name"] = axisname
                         axis["dtype_field_name"] = axisname

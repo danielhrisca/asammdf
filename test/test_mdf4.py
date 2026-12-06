@@ -1195,6 +1195,32 @@ class TestMDF4(unittest.TestCase):
         for name in samples.dtype.names:
             np.testing.assert_array_equal(signal.samples[name], samples[name], strict=True)
 
+    def test_classification_result_with_interval_axes(self) -> None:
+        # the interval axes of a classification result hold the class boundaries,
+        # one value more than the classes in their dimension
+        samples = np.rec.fromarrays(
+            [
+                np.arange(6, dtype="<u4").reshape(1, 2, 3),
+                np.array([[0.0, 10.0, 20.0]]),
+                np.array([[-np.inf, 0.0, 1.0, np.inf]]),
+            ],
+            dtype=[("counts", "<u4", (2, 3)), ("speed", "<f8", (3,)), ("torque", "<f8", (4,))],
+        )
+
+        with MDF(version="4.10") as mdf:
+            mdf.append([Signal(samples, [0.0], name="counts")])
+            counts, speed, torque = (channel.composition[0] for channel in mdf.groups[0].channels[1:])
+            counts.ca_type = 4  # classification result
+            speed.ca_type = torque.ca_type = 3  # interval axis
+            outfile = mdf.save(Path(TestMDF4.tempdir.name) / "classification.mf4", overwrite=True)
+
+        with MDF(outfile) as mdf:
+            signals = [mdf.get("counts"), mdf.select(["counts"])[0]]
+
+        for signal in signals:
+            for name in samples.dtype.names:
+                np.testing.assert_array_equal(signal.samples[name], samples[name], strict=True)
+
     def test_real_channel_wider_than_128_bits(self) -> None:
         # regression test: some measurement systems store a whole array (here
         # 100 float32 values) as one REAL channel of 3200 bits without a CA
