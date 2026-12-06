@@ -1630,7 +1630,8 @@ address: {hex(self.address)}
                     value = self.referenced_blocks[f"text_{i}"]
                     phys_list.append(value)
 
-                phys = np.array(phys_list)
+                # a table with only the default text still gives text samples
+                phys = np.array(phys_list, dtype=bytes)
 
                 default = typing.cast(bytes, self.referenced_blocks["default_addr"])
 
