@@ -13,6 +13,8 @@ from asammdf.blocks.mdf_v2 import MDF2
 from asammdf.blocks.mdf_v3 import MDF3
 import asammdf.blocks.v2_v3_blocks as v3b
 import asammdf.blocks.v2_v3_constants as v3c
+import asammdf.blocks.v4_blocks as v4b
+import asammdf.blocks.v4_constants as v4c
 
 CHANNEL_LEN = 10000
 
@@ -274,6 +276,27 @@ class TestMDF23(unittest.TestCase):
 
         values = conversion.convert(np.array([0, 2**64 - 1], dtype=np.uint64))
         np.testing.assert_array_equal(values, np.array([b"", b"SNA"], dtype="S4"), strict=True)
+
+    def test_convert_text_to_value_conversion(self) -> None:
+        kwargs: dict[str, Any] = {
+            "conversion_type": v4c.CONVERSION_TYPE_TTAB,
+            "links_nr": 6,
+            "val_0": 0.0,
+            "val_1": 1.0,
+            "val_default": -1.0,
+        }
+        conversion = v4b.ChannelConversion(**kwargs)
+        conversion.referenced_blocks = {"text_0": b"zero", "text_1": b"one"}
+        samples = np.array([b"zero", b"one", b"two"])
+
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(samples, [0.0, 1.0, 2.0], name="Text Channel", conversion=conversion))
+            with mdf.convert("3.30") as converted:
+                outfile = converted.save(Path(TestMDF23.tempdir.name) / "text.mdf", overwrite=True)
+
+        # MDF 3 has no text to value conversion, the text is kept
+        with self.assertNoLogs("asammdf", level="WARNING"), MDF(outfile) as mdf:
+            self.assertEqual(mdf.get("Text Channel").samples.tolist(), [b"zero", b"one", b"two"])
 
     def test_remove_source_from_channel_names(self) -> None:
         with MDF(version="3.30") as mdf:
