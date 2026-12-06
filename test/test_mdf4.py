@@ -240,6 +240,17 @@ class TestMDF4(unittest.TestCase):
                         expected = [text.encode(encoding, "replace").decode(encoding) for text in texts]
                         self.assertEqual([row[name] for row in rows], expected)
 
+    def test_export_csv_xml_group_comment(self) -> None:
+        # the CSV of a group is named after the text of its XML comment, not the whole XML
+        properties = "".join(f'<e name="property_{i}">{"x" * 20}</e>' for i in range(10))
+        comment = f"<CGcomment><TX>raster 10 ms</TX><common_properties>{properties}</common_properties></CGcomment>"
+        path = Path(self.tempdir.name) / "xml_comment.csv"
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(np.array([7.0, 9.0]), [0.0, 1.0], name="sig"), comment=comment)
+            mdf.export("csv", filename=path)
+
+        self.assertTrue(path.with_name("xml_comment.ChannelGroup_0_raster_10_ms.csv").exists())
+
     @unittest.skipIf(importlib.util.find_spec("pyarrow") is None, "pyarrow is not installed")
     def test_export_parquet_text_and_arrays(self) -> None:
         import pyarrow as pa
