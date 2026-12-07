@@ -1352,13 +1352,17 @@ class MDF3(MDF_Common[Group]):
 
                     # conversions for channel
 
-                    cc_kargs = {
-                        "conversion_type": v23c.CONVERSION_TYPE_NONE,
-                        "unit": signal.unit.encode("latin-1"),
-                        "min_phy_value": 0,
-                        "max_phy_value": 0,
-                    }
-                    cc_block = ChannelConversion(**cc_kargs)
+                    metadata = samples.dtype.metadata or samples.dtype.base.metadata or {}
+                    if member_conversion := metadata.get("conversion"):
+                        cc_block = conversion_transfer(member_conversion)
+                    else:
+                        cc_kargs = {
+                            "conversion_type": v23c.CONVERSION_TYPE_NONE,
+                            "unit": signal.unit.encode("latin-1"),
+                            "min_phy_value": 0,
+                            "max_phy_value": 0,
+                        }
+                        cc_block = ChannelConversion(**cc_kargs)
 
                     # source for channel
                     if signal.source:

@@ -6881,6 +6881,7 @@ class MDF4(MDF_Common[Group]):
                                 strsig = self.get(
                                     group=group_index,
                                     index=channel_index,
+                                    raw=True,
                                     samples_only=True,
                                     ignore_invalidation_bits=True,
                                 )[0]

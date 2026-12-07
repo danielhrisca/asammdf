@@ -9,10 +9,13 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from asammdf import MDF, Signal
+from asammdf.blocks.conversion_utils import from_dict
 from asammdf.blocks.mdf_v2 import MDF2
 from asammdf.blocks.mdf_v3 import MDF3
 import asammdf.blocks.v2_v3_blocks as v3b
 import asammdf.blocks.v2_v3_constants as v3c
+import asammdf.blocks.v4_blocks as v4b
+import asammdf.blocks.v4_constants as v4c
 
 CHANNEL_LEN = 10000
 
@@ -259,6 +262,36 @@ class TestMDF23(unittest.TestCase):
                 self.assertEqual(value_text.tolist(), [b"zero", b"one", b"minus five", b"other", b"other"])
                 self.assertEqual(range_text.tolist(), [b"zero", b"zero", b"other", b"ten", b"other"])
 
+    def test_convert_structure_member_conversions(self) -> None:
+        # bus logging frames keep conversions on the members, e.g. a constant bus channel over a record counter
+        constant = from_dict({"a": 0.0, "b": 1.0})
+        direction = from_dict({"val_0": 0, "text_0": b"Rx", "val_1": 1, "text_1": b"Tx"})
+        only_default = from_dict({"default_addr": b"unknown"})
+        bits = from_dict({"mask_0": 1, "text_0": {"val_0": 1, "text_0": b"On", "default_addr": b""}})
+        raw = np.array([0, 1, 2], dtype=np.uint8)
+        samples = np.rec.fromarrays(
+            [raw, raw % 2, raw, raw],
+            dtype=[
+                ("frame.channel", np.dtype(np.uint8, metadata={"conversion": constant})),
+                ("frame.dir", np.dtype(np.uint8, metadata={"conversion": direction})),
+                ("frame.state", np.dtype(np.uint8, metadata={"conversion": only_default})),
+                ("frame.flags", np.dtype(np.uint8, metadata={"conversion": bits})),
+            ],
+        )
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(samples, [0.0, 1.0, 2.0], name="frame"))
+            outfile = mdf.save(Path(TestMDF23.tempdir.name) / "structure.mf4", overwrite=True)
+
+        with MDF(outfile) as mdf, mdf.convert("3.30") as converted:
+            outfile = converted.save(Path(TestMDF23.tempdir.name) / "structure.mdf", overwrite=True)
+
+        with self.assertNoLogs("asammdf", level="WARNING"), MDF(outfile) as mdf:
+            np.testing.assert_array_equal(mdf.get("frame.channel").samples, [1.0, 1.0, 1.0], strict=True)
+            self.assertEqual(mdf.get("frame.dir").samples.tolist(), [b"Rx", b"Tx", b"Rx"])
+            self.assertEqual(mdf.get("frame.state").samples.tolist(), [b"unknown"] * 3)
+            # MDF 3 has no bitfield conversion, the raw values are kept
+            self.assertEqual(mdf.get("frame.flags").samples.tolist(), [0, 1, 2])
+
     def test_value_to_text_real_keys(self) -> None:
         kwargs: dict[str, Any] = {
             "conversion_type": v3c.CONVERSION_TYPE_TABX,
@@ -274,6 +307,27 @@ class TestMDF23(unittest.TestCase):
 
         values = conversion.convert(np.array([0, 2**64 - 1], dtype=np.uint64))
         np.testing.assert_array_equal(values, np.array([b"", b"SNA"], dtype="S4"), strict=True)
+
+    def test_convert_text_to_value_conversion(self) -> None:
+        kwargs: dict[str, Any] = {
+            "conversion_type": v4c.CONVERSION_TYPE_TTAB,
+            "links_nr": 6,
+            "val_0": 0.0,
+            "val_1": 1.0,
+            "val_default": -1.0,
+        }
+        conversion = v4b.ChannelConversion(**kwargs)
+        conversion.referenced_blocks = {"text_0": b"zero", "text_1": b"one"}
+        samples = np.array([b"zero", b"one", b"two"])
+
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(samples, [0.0, 1.0, 2.0], name="Text Channel", conversion=conversion))
+            with mdf.convert("3.30") as converted:
+                outfile = converted.save(Path(TestMDF23.tempdir.name) / "text.mdf", overwrite=True)
+
+        # MDF 3 has no text to value conversion, the text is kept
+        with self.assertNoLogs("asammdf", level="WARNING"), MDF(outfile) as mdf:
+            self.assertEqual(mdf.get("Text Channel").samples.tolist(), [b"zero", b"one", b"two"])
 
     def test_remove_source_from_channel_names(self) -> None:
         with MDF(version="3.30") as mdf:
