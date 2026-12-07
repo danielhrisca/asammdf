@@ -6,6 +6,7 @@ from collections import namedtuple
 import ctypes
 from datetime import datetime
 from functools import partial, reduce
+import importlib
 import inspect
 from io import StringIO
 import itertools
@@ -37,7 +38,7 @@ from .dialogs.messagebox import MessageBox
 from .function_library import FunctionLibrary
 
 _BUILTINS = vars(builtins).copy()
-for key in ("breakpoint", "compile", "eval", "exec", "input", "open", "__import__"):
+for key in ("breakpoint", "compile", "eval", "exec", "input", "open", "__import__", "globals"):
     _BUILTINS.pop(key, None)
 
 
@@ -1301,9 +1302,31 @@ def contains_imports(string):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             return True
 
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            if node.func.id == "__import__":
+        if isinstance(node, ast.Call):
+            func = node.func
+
+            # __import__(...) or an explicit reference such as builtins.__import__(...)
+            if isinstance(func, ast.Name) and func.id == "__import__":
                 return True
+            
+            if isinstance(func, ast.Attribute) and func.attr == "__import__":
+                return True
+
+            # importlib.import_module(...)
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr == "import_module"
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "importlib"
+            ):
+                return True
+
+        elif isinstance(node, ast.Attribute):
+            if node.attr in ("importlib", "import_module"):
+                return True
+
+        elif isinstance(node, ast.Assign) and node.attr == 'asammdf_allow_imports':
+            return True
 
     return False
 
@@ -1428,6 +1451,7 @@ def generate_python_function(definition: str, in_globals: dict | None = None) ->
 
 
 def check_generated_function(func, trace, function_source, silent, parent=None):
+
     if trace is not None:
         if not silent:
             ErrorDialog(
@@ -1447,57 +1471,64 @@ def check_generated_function(func, trace, function_source, silent, parent=None):
 
     trace = ""
 
-    sample_by_sample = True
-    try:
-        res = func(**kwargs)
-    except ZeroDivisionError:
-        pass
-    except:
-        sample_by_sample = False
-        trace = f"Sample by sample: {format_exc()}"
-    else:
-        if not isinstance(res, (int, float)):
-            sample_by_sample = False
-            trace = "Sample by sample: The function did not return a numeric scalar value"
+    importlib.asammdf_allow_imports = False
+    sample_by_sample = complete_signal = False
 
-    # try with complete signal call
-    kwargs = {}
-    for i, (arg_name, arg) in enumerate(args.parameters.items()):
-        kwargs[arg_name] = np.ones(10000, dtype="i8") * arg.default
-    kwargs["t"] = np.arange(10000) * 0.1
-
-    complete_signal = True
     try:
-        res = func(**kwargs)
-    except ZeroDivisionError:
-        pass
-    except:
-        complete_signal = False
-        if trace:
-            trace += f"\n\nComplete signal: {format_exc()}"
-        else:
-            trace = f"Complete signal: {format_exc()}"
-    else:
-        if not isinstance(res, (tuple, list, np.ndarray)):
-            complete_signal = False
-            if trace:
-                trace += "\n\nComplete signal: The function did not return an list, tuple or np.ndarray"
-            else:
-                trace = "Complete signal: The function did not return an list, tuple or np.ndarray"
 
         try:
-            if len(np.array(res).shape) > 1:
-                complete_signal = False
-                if trace:
-                    trace += "\n\nComplete signal: The function returned a multi dimensional array"
-                else:
-                    trace = "Complete signal: The function returned a multi dimensional array"
+            res = func(**kwargs)
+            sample_by_sample = True
+        except ZeroDivisionError:
+            pass
         except:
-            complete_signal = False
+            trace = f"Sample by sample: {format_exc()}"
+        else:
+            if not isinstance(res, (int, float)):
+                sample_by_sample = False
+                trace = "Sample by sample: The function did not return a numeric scalar value"
+
+        # try with complete signal call
+        kwargs = {}
+        for i, (arg_name, arg) in enumerate(args.parameters.items()):
+            kwargs[arg_name] = np.ones(10000, dtype="i8") * arg.default
+        kwargs["t"] = np.arange(10000) * 0.1
+
+        try:
+            res = func(**kwargs)
+            complete_signal = True
+        except ZeroDivisionError:
+            pass
+        except:
             if trace:
                 trace += f"\n\nComplete signal: {format_exc()}"
             else:
                 trace = f"Complete signal: {format_exc()}"
+        else:
+            if not isinstance(res, (tuple, list, np.ndarray)):
+                complete_signal = False
+                if trace:
+                    trace += "\n\nComplete signal: The function did not return an list, tuple or np.ndarray"
+                else:
+                    trace = "Complete signal: The function did not return an list, tuple or np.ndarray"
+
+            try:
+                if len(np.array(res).shape) > 1:
+                    complete_signal = False
+                    if trace:
+                        trace += "\n\nComplete signal: The function returned a multi dimensional array"
+                    else:
+                        trace = "Complete signal: The function returned a multi dimensional array"
+            except:
+                complete_signal = False
+                if trace:
+                    trace += f"\n\nComplete signal: {format_exc()}"
+                else:
+                    trace = f"Complete signal: {format_exc()}"
+    except:
+        trace = f'General exception trying to check the generated function\n{format_exc()}'
+
+    importlib.asammdf_allow_imports = True
 
     if not sample_by_sample and not complete_signal:
         if not silent:
