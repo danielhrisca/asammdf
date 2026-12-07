@@ -1527,7 +1527,7 @@ class Channel:
                     self.unit = get_text_v4(self.unit_addr, stream, mapped=mapped, file_limit=file_limit)
                     # the unit can also be an MDBLOCK with the text in its <TX> element, otherwise keep it as it is
                     if self.unit.startswith("<CNunit"):
-                        self.unit = extract_xml_comment(self.unit) or self.unit
+                        self.unit = extract_xml_comment(self.unit)
                     cache[self.unit_addr] = self.unit
 
                 address = self.conversion_addr
@@ -1779,7 +1779,7 @@ class Channel:
 
                 self.unit = get_text_v4(self.unit_addr, stream, mapped=mapped, file_limit=file_limit)
                 if self.unit.startswith("<CNunit"):
-                    self.unit = extract_xml_comment(self.unit) or self.unit
+                    self.unit = extract_xml_comment(self.unit)
 
                 si_map = kwargs["si_map"]
                 cc_map = kwargs["cc_map"]
@@ -3306,7 +3306,7 @@ class ChannelConversion(_ChannelConversionBase):
             self.name = get_text_v4(self.name_addr, stream, mapped=mapped, file_limit=file_limit)
             self.unit = get_text_v4(self.unit_addr, stream, mapped=mapped, file_limit=file_limit)
             if self.unit.startswith("<CCunit"):
-                self.unit = extract_xml_comment(self.unit) or self.unit
+                self.unit = extract_xml_comment(self.unit)
             self.comment = get_text_v4(self.comment_addr, stream, mapped=mapped, file_limit=file_limit)
 
             conv_type = conv
