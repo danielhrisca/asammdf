@@ -75,6 +75,7 @@ from .blocks.utils import (
     csv_bytearray2hex,
     DataBlockInfo,
     downcast,
+    extract_xml_comment,
     FileLike,
     Fragment,
     is_file_like,
@@ -2859,7 +2860,8 @@ class MDF:
                     logger.info(message)
 
                     if len(virtual_group.groups) == 1:
-                        comment = self.groups[virtual_group.groups[0]].channel_group.comment
+                        # the file name gets the text of an XML comment, the whole XML can exceed the name length limit
+                        comment = extract_xml_comment(self.groups[virtual_group.groups[0]].channel_group.comment)
                     else:
                         comment = ""
 
