@@ -1363,7 +1363,8 @@ class TestMDF4(unittest.TestCase):
 
         with MDF(outfile) as mdf:
             df = mdf.to_dataframe(channels=["frame"])
-            self.assertEqual(list(df.columns), ["frame.frame.a", "frame.frame.b"])
+            self.assertEqual(list(df.columns), ["frame.frame.a", "frame.frame.b", "frame.a", "frame.b"])
+            self.assertEqual(df["frame.b"].tolist(), [1, 2, 3])
             self.assertEqual(df["frame.frame.a"].tolist(), [10, 20, 30])
 
     def test_nested_structure_save(self) -> None:
