@@ -598,10 +598,10 @@ def get_fmt_v4(data_type: int, size: int, channel_type: int = v4c.CHANNEL_TYPE_V
             v4c.DATA_TYPE_MIME_STREAM,
             v4c.DATA_TYPE_MIME_SAMPLE,
         ):
-            if channel_type in (v4c.CHANNEL_TYPE_VALUE, v4c.CHANNEL_TYPE_VLSD):
-                fmt = f"({size},)u1"
-            else:
+            if channel_type == v4c.CHANNEL_TYPE_VLSD:
                 fmt = f"<u{size}"
+            else:
+                fmt = f"({size},)u1"
 
         elif data_type in v4c.STRING_TYPES:
             if channel_type == v4c.CHANNEL_TYPE_VALUE:
