@@ -195,8 +195,15 @@ def get_measurement_timestamp_and_version(
     return header.start_time, version
 
 
-def _copy_start_time(source: v4b.HeaderBlock | v3b.HeaderBlock, target: v4b.HeaderBlock | v3b.HeaderBlock) -> None:
-    target.start_time = source.start_time
+def _copy_start_time(
+    source: v4b.HeaderBlock | v3b.HeaderBlock, target: v4b.HeaderBlock | v3b.HeaderBlock, delta: float | None = None
+) -> None:
+    if delta is None:
+        target.start_time = source.start_time
+    else:
+        # naive start times and MDF 2 and 3 headers use the local time of the computer
+        tz = source.start_time.tzinfo if isinstance(target, v4b.HeaderBlock) else None
+        target.start_time = datetime.fromtimestamp(source.start_time.timestamp() + delta, tz)
     # start_time folds the MDF 4 DST offset into a fixed UTC offset, keep both offsets of the source
     if (
         isinstance(source, v4b.HeaderBlock)
@@ -1349,8 +1356,7 @@ class MDF:
 
         if time_from_zero:
             delta = start if start else 0.0
-            t_epoch = self.header.start_time.timestamp() + delta
-            out.header.start_time = datetime.fromtimestamp(t_epoch)
+            _copy_start_time(self.header, out.header, delta)
         else:
             delta = 0
             _copy_start_time(self.header, out.header)
@@ -4515,8 +4521,7 @@ class MDF:
         if time_from_zero and len(raster):
             delta = raster[0]
             new_raster = raster - delta
-            t_epoch = self.header.start_time.timestamp() + delta
-            mdf.header.start_time = datetime.fromtimestamp(t_epoch)
+            _copy_start_time(self.header, mdf.header, delta)
         else:
             new_raster = None
             _copy_start_time(self.header, mdf.header)
