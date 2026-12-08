@@ -2496,7 +2496,8 @@ class MDF4(MDF_Common[Group]):
         else:
 
             for signal in signals:
-    
+                unknown_nr = len(inval_bits[InvalidationArray.ORIGIN_UNKNOWN]) if inval_bits else 0
+
                 sig_type = signal_type(signal.samples, signal.name, signal.flags, self.supports_virtual_channels)
 
                 match sig_type:
@@ -2512,6 +2513,10 @@ class MDF4(MDF_Common[Group]):
                         _, offset = self._append_structure(signal, gp, offset, inval_bits, fields)
                     case v4c.SIGNAL_TYPE_VIRTUAL:
                         _, offset = self._append_virtual(signal, gp, offset, inval_bits, fields)
+
+                # extend gets one mask per signal, here a structure and each member take a bit
+                if inval_bits and (bits_nr := len(inval_bits[InvalidationArray.ORIGIN_UNKNOWN]) - unknown_nr) > 0:
+                    gp.signal_invalidation_bits_nr[len(gp.signal_types) - 1] = bits_nr
 
         if inval_bits:
             unknown_origin = typing.cast(list[InvalidationArray], inval_bits.pop(InvalidationArray.ORIGIN_UNKNOWN))
@@ -3807,9 +3812,11 @@ class MDF4(MDF_Common[Group]):
                         invalidation_array = InvalidationArray(invalidation_bits)
                     else:
                         invalidation_array = invalidation_bits
-                    if (origin := invalidation_array.origin) == InvalidationArray.ORIGIN_UNKNOWN:
-                        invalidation_arrays = typing.cast(list[InvalidationArray], inval_bits_map[origin])
-                        invalidation_arrays.append(invalidation_array)
+                    origin = invalidation_array.origin
+                    if origin == InvalidationArray.ORIGIN_UNKNOWN or i in gp.signal_invalidation_bits_nr:
+                        invalidation_arrays = typing.cast(list[InvalidationArray], inval_bits_map[InvalidationArray.ORIGIN_UNKNOWN])
+                        # repeat the mask for each bit the signal took in append
+                        invalidation_arrays.extend([invalidation_array] * gp.signal_invalidation_bits_nr.get(i, 1))
                     else:
                         inval_bits_map[origin] = invalidation_array
 
