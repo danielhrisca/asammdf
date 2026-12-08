@@ -1525,8 +1525,18 @@ class MDF3(MDF_Common[Group]):
                 component_samples: list[NDArray[Any]] = []
                 if names:
                     samples = signal.samples[names[0]]
+                    # the array conversion is kept in the metadata of its field
+                    field_dtype = signal.samples.dtype[names[0]]
+                    metadata = field_dtype.metadata or field_dtype.base.metadata or {}
+                    array_conversion = metadata.get("conversion")
                 else:
                     samples = signal.samples
+                    array_conversion = None
+
+                conversion = None
+                if array_conversion or unit:
+                    conversion = conversion_transfer(array_conversion)
+                    conversion.unit = unit
 
                 shape = samples.shape[1:]
                 dims = [list(range(size)) for size in shape]
@@ -1664,6 +1674,7 @@ class MDF3(MDF_Common[Group]):
                     channel.index = new_ch_cntr
                     channel.name = name
                     channel.source = new_source
+                    channel.conversion = conversion
                     new_gp_channels.append(channel)
 
                     size = s_size
