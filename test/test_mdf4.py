@@ -460,7 +460,7 @@ class TestMDF4(unittest.TestCase):
             header.tz_offset, header.daylight_save_time = 60, 60
             operations: dict[str, Callable[[], MDF]] = {
                 "cut": lambda: mdf.cut(start=1, time_from_zero=True),
-                "resample": lambda: mdf.resample([1.0, 2.0, 3.0], time_from_zero=True),
+                "resample": lambda: mdf.resample(np.array([1.0, 2.0, 3.0]), time_from_zero=True),
             }
             for name, operation in operations.items():
                 with self.subTest(name), operation() as out:
