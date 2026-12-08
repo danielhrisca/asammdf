@@ -6787,18 +6787,24 @@ class MDF4(MDF_Common[Group]):
                 self._invalidation_cache.clear()
 
                 if len(channels) >= 100:
+                    if grp.uses_ld: 
+                        record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
+                        invalidation_bytes = fragment.invalidation_data
 
-                    # prepare the invalidation bytes for this group and fragment
-                    invalidation_bytes = get_channel_raw_bytes(
-                        fragment.data,
-                        grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr,
-                        grp.channel_group.samples_byte_nr,
-                        grp.channel_group.invalidation_bytes_nr,
-                    )
+                    else:
+                        record_size = grp.channel_group.samples_byte_nr
+
+                        # prepare the invalidation bytes for this group and fragment
+                        invalidation_bytes = get_channel_raw_bytes(
+                            fragment.data,
+                            record_size,
+                            grp.channel_group.samples_byte_nr,
+                            grp.channel_group.invalidation_bytes_nr,
+                        )
 
                     channels_raw_data = get_channel_raw_bytes_parallel(
                         fragment.data,
-                        grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr,
+                        record_size,
                         group_info[group_index],
                         THREAD_COUNT,
                     )
