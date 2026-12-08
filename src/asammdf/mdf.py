@@ -1,7 +1,7 @@
 """Common MDF file format module"""
 
 import bz2
-from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Container, Hashable, Iterable, Iterator, Sequence
 from copy import deepcopy
 import csv
 from datetime import datetime, UTC
@@ -205,6 +205,16 @@ def _copy_start_time(source: v4b.HeaderBlock | v3b.HeaderBlock, target: v4b.Head
     ):
         target.tz_offset = source.tz_offset
         target.daylight_save_time = source.daylight_save_time
+
+
+def _free_name(name: str, used: Container[str], limit: int | None = None) -> str:
+    # exports add members and array elements under a name that nothing in the file uses yet
+    free, n = name[:limit], 0
+    while free in used:
+        n += 1
+        suffix = f"_{n}"
+        free = name[: None if limit is None else limit - len(suffix)] + suffix
+    return free
 
 
 def get_temporary_filename(path: Path = Path("temporary.mf4"), dir: StrPath | None = None) -> Path:
@@ -2514,7 +2524,7 @@ class MDF:
                 if progress is not None and progress.stop:
                     raise Terminated
 
-                for ch in grp.channels:
+                for ch in grp.channels.all() if isinstance(self._mdf, mdf_v4.MDF4) else grp.channels:
                     if use_display_names:
                         channel_name = list(ch.display_names)[0] if ch.display_names else ch.name
                     else:
@@ -2684,6 +2694,17 @@ class MDF:
                         if not channels:
                             continue
 
+                        # members and array elements come last, so they never take the name of a primary channel
+                        primary = set(channels)
+                        channels += [
+                            (None, gp_index, ch_index)
+                            for gp_index, channel_indexes in self.included_channels(group_index, minimal=False)[
+                                group_index
+                            ].items()
+                            for ch_index in channel_indexes
+                            if (None, gp_index, ch_index) not in primary
+                        ]
+
                         signals = self.select(channels, raw=raw)
 
                         for j, sig in enumerate(signals):
@@ -2693,6 +2714,8 @@ class MDF:
                                 name = sig.name
                             name = name.replace("\\", "_").replace("/", "_")
                             name = unique_names.get_unique_name(name)
+                            if j >= len(primary):
+                                name = _free_name(name, group)
                             if reduce_memory_usage:
                                 sig.samples = downcast(sig.samples)
                             if compression:
@@ -2886,7 +2909,7 @@ class MDF:
                         units = {}
                         used_names = UniqueDB()
 
-                        for gp_index, channel_indexes in self.included_channels(group_index)[group_index].items():
+                        for gp_index, channel_indexes in self.included_channels(group_index, minimal=False)[group_index].items():
                             for ch_index in channel_indexes:
                                 ch = self.groups[gp_index].channels[ch_index]
 
@@ -3035,6 +3058,17 @@ class MDF:
                     if not channels:
                         continue
 
+                    # members and array elements come last, so they never take the name of a primary channel
+                    primary = set(channels)
+                    channels += [
+                        (None, gp_index, ch_index)
+                        for gp_index, channel_indexes in self.included_channels(group_index, minimal=False)[
+                            group_index
+                        ].items()
+                        for ch_index in channel_indexes
+                        if (None, gp_index, ch_index) not in primary
+                    ]
+
                     signals = self.select(
                         channels,
                         ignore_value2text_conversions=ignore_value2text_conversions,
@@ -3045,8 +3079,13 @@ class MDF:
                     master.samples = master.timestamps
 
                     signals.insert(0, master)
+                    group_data: dict[str, NDArray[Any]] = {}
+                    matlab_names: set[str] | None = None
 
                     for j, sig in enumerate(signals):
+                        if j > len(primary) and sig.samples.dtype.names:
+                            # decompose already wrote its fields, and they also come as members of their own
+                            continue
                         if j == 0:
                             channel_name = master_name_template.format(i, "timestamps")
                         else:
@@ -3068,10 +3107,18 @@ class MDF:
                                 channel_name_template.format(i, channel_name): _v for channel_name, _v in sigs.items()
                             }
 
-                            mdict.update(sigs)
+                            group_data.update(sigs)
 
                         else:
-                            mdict[channel_name] = sig.samples
+                            if j > len(primary):
+                                # MATLAB cuts variable names after 63 characters
+                                if matlab_names is None:
+                                    matlab_names = {key[:63] for key in group_data}
+                                channel_name = _free_name(channel_name, matlab_names, 63)
+                                matlab_names.add(channel_name)
+                            group_data[channel_name] = sig.samples
+
+                    mdict.update(group_data)
 
                     if progress is not None:
                         if callable(progress):
@@ -4207,7 +4254,7 @@ class MDF:
         for index in self.virtual_groups:
             channels = [
                 (None, gp_index, ch_index)
-                for gp_index, channel_indexes in self.included_channels(index)[index].items()
+                for gp_index, channel_indexes in self.included_channels(index, minimal=False)[index].items()
                 for ch_index in channel_indexes
             ]
 
