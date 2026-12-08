@@ -285,6 +285,30 @@ class TestMDF4(unittest.TestCase):
         self.assertEqual(table.column("flag").to_pylist(), [True, False])
         self.assertEqual(table.column("counts").to_pylist(), [[1, -2], [3, 4]])
 
+    @unittest.skipIf(importlib.util.find_spec("h5py") is None, "h5py is not installed")
+    def test_export_hdf5_single_time_base_text_and_arrays(self) -> None:
+        import h5py
+
+        timestamps = np.array([1.0, 2.0])
+        gear = {"val_0": 0, "text_0": "Park", "default_addr": "Fault"}
+        maps = np.rec.fromarrays([np.arange(12.0).reshape(2, 2, 3)], dtype=[("map", "<f8", (2, 3))])
+        with MDF(version="4.10") as mdf:
+            mdf.append(
+                [
+                    Signal(np.array([0, 5], dtype=np.uint8), timestamps, name="gear", conversion=gear),
+                    Signal(np.array([b"ok", "Grün".encode()]), timestamps, name="state", encoding="utf-8"),
+                    Signal(maps, timestamps, name="map"),
+                ]
+            )
+            path = Path(self.tempdir.name) / "export.hdf"
+            mdf.export("hdf5", filename=path, single_time_base=True, time_from_zero=False)
+
+        with h5py.File(path, "r") as hdf:
+            group = hdf[str(path)]
+            self.assertEqual(group["gear"][()].tolist(), [b"Park", b"Fault"])
+            self.assertEqual(group["state"][()].tolist(), [b"ok", "Grün".encode()])
+            np.testing.assert_array_equal(group["map"][()], maps["map"], strict=True)
+
     def test_extend_canopen(self) -> None:
         dates = np.array(
             [

@@ -2578,12 +2578,16 @@ class MDF:
                         comment = comments.get(channel, "")
 
                         if samples.dtype.kind == "O":
-                            if isinstance(samples[0], np.ndarray):
-                                samples = np.vstack(list(samples))
+                            if isinstance(samples.iloc[0], np.ndarray):
+                                samples = np.stack(list(samples))
+                            elif pd.api.types.infer_dtype(samples, skipna=False) == "bytes":
+                                # text channels as fixed size bytes like the export per group
+                                samples = samples.to_numpy().astype("S")
                             else:
                                 continue
 
-                        if compression:
+                        # SZIP does not support fixed-width strings
+                        if compression and not (compression == "szip" and samples.dtype.kind == "S"):
                             dataset = group.create_dataset(channel, data=samples, compression=compression)
                         else:
                             dataset = group.create_dataset(channel, data=samples)
