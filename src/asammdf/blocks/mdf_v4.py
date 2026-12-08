@@ -2917,7 +2917,7 @@ class MDF4(MDF_Common[Group]):
                     ax_ch.unit = metadata.get("unit", "")
                     ax_ch.comment = f"{array_name} axis {idx}"
                     ax_ch.composition = [dep]
-                    entry = group.channels.add(ax_ch)
+                    entry = group.channels.add(ax_ch, primary=primary)
 
                     dep_ref[idx].axis_channels.append(entry)
 
