@@ -6788,11 +6788,11 @@ class MDF4(MDF_Common[Group]):
 
                 if len(channels) >= 100:
                     if grp.uses_ld: 
-                        record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
+                        record_size = grp.channel_group.samples_byte_nr
                         invalidation_bytes = fragment.invalidation_data
 
                     else:
-                        record_size = grp.channel_group.samples_byte_nr
+                        record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
 
                         # prepare the invalidation bytes for this group and fragment
                         invalidation_bytes = get_channel_raw_bytes(

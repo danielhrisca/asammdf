@@ -1050,6 +1050,24 @@ class TestMDF4(unittest.TestCase):
                     if count:
                         np.testing.assert_array_equal(np.asarray(signal.invalidation_bits), invalid, strict=True)
 
+    def test_select_100_channels_with_invalidation_bits(self) -> None:
+        # from 100 channels of a group select slices the records itself
+        timestamps = np.arange(3, dtype=np.float64)
+        invalid = np.array([False, True, False])
+        signals = [
+            Signal(np.arange(3, dtype=np.int32) + i, timestamps, name=f"s{i}", invalidation_bits=invalid)
+            for i in range(100)
+        ]
+        with MDF(version="4.10") as mdf:
+            mdf.append(signals)
+            source = mdf.save(Path(self.tempdir.name) / "select_100.mf4", overwrite=True)
+
+        with MDF(source) as mdf:
+            selected = mdf.select([f"s{i}" for i in range(100)])
+
+        np.testing.assert_array_equal(selected[99].samples, np.array([99, 100, 101], dtype=np.int32), strict=True)
+        np.testing.assert_array_equal(np.asarray(selected[99].invalidation_bits), invalid, strict=True)
+
     def test_attachment_blocks_with_padded_block_len(self) -> None:
         original_data = [f"attachment {i}".encode() for i in range(3)]
         with MDF() as mdf:
