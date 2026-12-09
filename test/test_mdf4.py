@@ -275,6 +275,22 @@ class TestMDF4(unittest.TestCase):
                     self.assertEqual(rows[0], ["timestamps", "arr", "arr[0]", "arr[1]"])
                     self.assertEqual(rows[1:3], [["s", "V", "V", "V"], ["0.0", "[1 2]", "1", "2"]])
 
+    def test_export_csv_units_with_structure(self) -> None:
+        frame = np.array([(1, 10), (2, 20)], dtype=[("a", "u1"), ("b", "u1")])
+        t = [0.0, 1.0]
+        path = Path(self.tempdir.name) / "structure_units.csv"
+        with MDF(version="4.10") as mdf:
+            speed = Signal(np.array([5, 6], dtype="u1"), t, name="speed", unit="km/h")
+            mdf.append([Signal(frame, t, name="frame"), speed])
+            for single_time_base in (True, False):
+                with self.subTest(single_time_base=single_time_base):
+                    csv_path = path.with_name(f"structure_units_{single_time_base}.csv")
+                    mdf.export("csv", filename=csv_path, single_time_base=single_time_base, add_units=True)
+                    with open(next(path.parent.glob(f"{csv_path.stem}*.csv")), newline="") as csv_file:
+                        units, first = list(csv.DictReader(csv_file))[:2]
+                    self.assertEqual((units["timestamps"], units["frame.a"], units["speed"]), ("s", "", "km/h"))
+                    self.assertEqual((first["frame.a"], first["frame.b"], first["speed"]), ("1", "10", "5"))
+
     @unittest.skipIf(
         importlib.util.find_spec("scipy") is None or importlib.util.find_spec("h5py") is None,
         "scipy or h5py is not installed",
