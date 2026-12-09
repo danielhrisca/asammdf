@@ -1864,6 +1864,11 @@ class Numeric(Ui_NumericDisplay, QtWidgets.QWidget):
                         "color": signal.color,
                     }
                 )
+                if self.mode == "offline" and (mdf := getattr(self.owner, "mdf", None)) is not None:
+                    if alias := next(
+                        (alias for alias in signal.signal.display_names if len(mdf.whereis(alias)) == 1), None
+                    ):
+                        channels[-1]["display_name"] = alias
 
         config = {
             "format": "Physical",

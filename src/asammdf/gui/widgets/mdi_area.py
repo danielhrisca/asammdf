@@ -291,7 +291,10 @@ def build_mime_from_config(
                 else:
                     occurrences = mdf.whereis(item["name"]) if mdf else None
                     if occurrences:
-                        group_index, channel_index = occurrences[0]
+                        aliased = [
+                            entry for entry in mdf.whereis(cfg_item.get("display_name", "")) if entry in occurrences
+                        ]
+                        group_index, channel_index = (aliased if len(aliased) == 1 else occurrences)[0]
                         found[uuid] = item
 
                     else:
@@ -3629,7 +3632,11 @@ class WithMDIArea:
 
                 found = [elem for elem in required if elem["name"] in mdf]
 
-                signals_ = [(elem["name"], *mdf.whereis(elem["name"])[0]) for elem in found]
+                signals_ = []
+                for elem in found:
+                    occurrences = mdf.whereis(elem["name"])
+                    aliased = [entry for entry in mdf.whereis(elem.get("display_name", "")) if entry in occurrences]
+                    signals_.append((elem["name"], *(aliased if len(aliased) == 1 else occurrences)[0]))
 
                 if signals_:
                     mdf_signals = mdf.select(
