@@ -303,11 +303,7 @@ static PyObject *extract(PyObject *self, PyObject *args)
       descr_init = PyArray_DescrFromType(NPY_STRING);
       descr = PyArray_DescrNew(descr_init);
       Py_XDECREF((PyObject *) descr_init);
-#if NPY_ABI_VERSION < 0x02000000
-      descr->elsize = (int)max;
-#else
       PyDataType_SET_ELSIZE(descr, max);
-#endif
 
       vals = (PyArrayObject *)PyArray_Zeros(1, dims, descr, 0);
 
@@ -3259,8 +3255,15 @@ static PyMethodDef myMethods[] = {
 };
 
 
-static PyModuleDef_Slot _asammdf_slots[] = {
-  {0, NULL}
+static PyObject *cutils_exec(PyObject *module)
+{
+    import_array();
+    return 0;
+}
+
+static PyModuleDef_Slot cutils_slots[] = {
+    {Py_mod_exec, cutils_exec},
+    {0, NULL}
 };
 
 // Our Module Definition struct
@@ -3268,14 +3271,11 @@ static struct PyModuleDef cutils = {
   .m_base = PyModuleDef_HEAD_INIT,
   .m_name ="cutils",
   .m_doc ="helper functions written in C for speed",
-  .m_slots = _asammdf_slots,
+  .m_slots = cutils_slots,
   .m_methods = myMethods,
 };
 
-// Initializes our module using our above struct
-PyMODINIT_FUNC PyInit_cutils(void)
-{
-  import_array();
-
-  return PyModuleDef_Init(&cutils);
+PyMODINIT_FUNC PyInit_cutils(void) {
+    return PyModuleDef_Init(&cutils);
 }
+

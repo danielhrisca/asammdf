@@ -1398,8 +1398,12 @@ def generate_python_function(definition: str, in_globals: dict | None = None) ->
 
     definition = definition.replace("\t", "    ")
 
-    if contains_imports(definition):
-        trace = "Cannot use import statements in the definition"
+    try:
+        if contains_imports(definition):
+            trace = "Cannot use import statements in the definition"
+            return func, trace
+    except:
+        trace = format_exc()
         return func, trace
 
     _globals = in_globals or generate_python_function_globals()
