@@ -183,6 +183,16 @@ class MainWindow(WithMDIArea, Ui_PyMDFMainWindow, QtWidgets.QMainWindow):
         self.menubar.addMenu(menu)
 
         # sub plots
+        default_dspf_action = QtGui.QAction("Warn loading default display file", menu)
+        default_dspf_action.setCheckable(True)
+
+        state = self._settings.value("mdf/show_default_dspf_warning", True, type=bool)
+        default_dspf_action.toggled.connect(self.set_default_dspf_option)
+        default_dspf_action.triggered.connect(self.set_default_dspf_option)
+        default_dspf_action.setChecked(state)
+        menu.addAction(default_dspf_action)
+
+        # sub plots
         subplot_action = QtGui.QAction("Sub-windows", menu)
         subplot_action.setCheckable(True)
 
@@ -1089,6 +1099,11 @@ class MainWindow(WithMDIArea, Ui_PyMDFMainWindow, QtWidgets.QMainWindow):
         for i in range(self.files.count()):
             file = self.files.widget(i)
             file.set_cursor_options(cursor_circle, cursor_horizontal_line, cursor_line_width, cursor_color)
+
+    def set_default_dspf_option(self, state):
+        if isinstance(state, str):
+            state = True if state == "true" else False
+        self._settings.setValue("mdf/show_default_dspf_warning", state)
 
     def set_subplot_option(self, state):
         if isinstance(state, str):

@@ -524,13 +524,29 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
             default_display_file = self.mdf.header._common_properties.get("pr_display_file", "")
 
             if default_display_file:
-                default_display_file = Path(default_display_file)
-                if default_display_file.exists():
-                    self.load_channel_list(file_name=default_display_file, show_progress=False)
+                settings = QtCore.QSettings()
+                show_default_dspf_warning = settings.value("mdf/show_default_dspf_warning", True, type=bool)
+
+                if show_default_dspf_warning:
+                    result = MessageBox.question(
+                        self,
+                        "Load default display file?",
+                        "Would you like to load default display file for this measurement file?\n"
+                        "The functions defined in the file might contain malicious code. Please review the display file before loading.\n"
+                        "See the details",
+                        detailed_text=f'Display file path: {default_display_file}',
+                    )
                 else:
-                    default_display_file = Path(self.mdf.original_name).parent / default_display_file.name
+                    result = MessageBox.Yes
+
+                if result == MessageBox.Yes:
+                    default_display_file = Path(default_display_file)
                     if default_display_file.exists():
                         self.load_channel_list(file_name=default_display_file, show_progress=False)
+                    else:
+                        default_display_file = Path(self.mdf.original_name).parent / default_display_file.name
+                        if default_display_file.exists():
+                            self.load_channel_list(file_name=default_display_file, show_progress=False)
 
         self.restore_export_setttings()
         self.connect_export_updates()
