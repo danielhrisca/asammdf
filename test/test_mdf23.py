@@ -362,6 +362,30 @@ class TestMDF23(unittest.TestCase):
                 with MDF(outfile) as mdf:
                     self.assertTrue(mdf.header.description.startswith("created by asammdf "))
 
+    def test_array_conversion_to_mdf3(self) -> None:
+        samples = np.zeros(3, dtype=[("vec", "<u1", (2,))])
+        samples["vec"] = np.arange(6).reshape(3, 2)
+        signal = Signal(samples, np.arange(3.0), name="vec", conversion={"a": 2.0, "b": 1.0}, unit="V")
+
+        mdf4 = MDF(version="4.10")
+        mdf4.append(signal)
+        mdf3 = MDF(version="3.30")
+        mdf3.append(signal)
+        physical = MDF(version="3.30")
+        physical.append(Signal(mdf4.get("vec", samples_only=True)[0], np.arange(3.0), name="vec", unit="V"))
+
+        for mdf in (mdf4.convert("3.30"), mdf3, physical):
+            outfile = mdf.save(Path(TestMDF23.tempdir.name) / "array_conversion", overwrite=True)
+            mdf.close()
+
+            with MDF(outfile) as mdf:
+                np.testing.assert_array_equal(mdf.get("vec").samples["vec"], samples["vec"] * 2.0 + 1.0, strict=True)
+                vec = mdf.get("vec[1]")
+                np.testing.assert_array_equal(vec.samples, [3.0, 7.0, 11.0], strict=True)
+                self.assertEqual(vec.unit, "V")
+
+        mdf4.close()
+
     def test_array_to_mdf3(self) -> None:
         timestamps = np.arange(5) * 0.5 + 10
         samples = np.zeros(5, dtype=[("vec", "<f8", (3,))])

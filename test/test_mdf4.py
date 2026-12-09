@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 from collections.abc import Callable
 import csv
+from datetime import timedelta
 import importlib.util
 from io import BytesIO
 from pathlib import Path
@@ -253,6 +254,86 @@ class TestMDF4(unittest.TestCase):
 
         self.assertTrue(path.with_name("xml_comment.ChannelGroup_0_raster_10_ms.csv").exists())
 
+    def test_array_elements_in_group_exports(self) -> None:
+        # the reader adds the elements of an array as channels of their own
+        samples = np.zeros(2, dtype=[("arr", "<u2", (2,))])
+        samples["arr"] = [[1, 2], [3, 4]]
+        path = Path(self.tempdir.name) / "array_elements.mf4"
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(samples, [0.0, 1.0], name="arr", unit="V"))
+            mdf.save(path, overwrite=True)
+
+        with MDF(path) as mdf:
+            self.assertEqual([signal.name for signal in mdf.iter_channels()], ["arr", "arr[0]", "arr[1]"])
+            for single_time_base in (True, False):
+                with self.subTest(single_time_base=single_time_base):
+                    csv_path = path.with_name(f"array_elements_{single_time_base}.csv")
+                    mdf.export("csv", filename=csv_path, single_time_base=single_time_base, add_units=True)
+                    csv_path = next(csv_path.parent.glob(f"{csv_path.stem}*.csv"))
+                    with open(csv_path, newline="") as csv_file:
+                        rows = list(csv.reader(csv_file))
+                    self.assertEqual(rows[0], ["timestamps", "arr", "arr[0]", "arr[1]"])
+                    self.assertEqual(rows[1:3], [["s", "V", "V", "V"], ["0.0", "[1 2]", "1", "2"]])
+
+    @unittest.skipIf(
+        importlib.util.find_spec("scipy") is None or importlib.util.find_spec("h5py") is None,
+        "scipy or h5py is not installed",
+    )
+    def test_member_names_in_group_exports(self) -> None:
+        import h5py
+        from scipy.io import loadmat
+
+        # members and elements get a free name, the master, the primary channels and their fields keep theirs
+        frame = np.array(
+            [(1, 11, 7, (21,)), (2, 12, 8, (22,))],
+            dtype=[("ecu/time", "u1"), ("frame.a", "u1"), ("curve_0_", "u1"), ("panel", [("level", "u1")])],
+        )
+        curve = np.array([([0, 1],), ([2, 3],)], dtype=[("curve", "u1", (2,))])
+        t = [0.0, 1.0]
+        path = Path(self.tempdir.name) / "member_names.mf4"
+        with MDF(version="4.10") as mdf:
+            mdf.append(
+                [
+                    Signal(frame, t, name="frame", master_metadata=("ecu_time", 1)),
+                    Signal(np.array([100, 101], dtype="u1"), t, name="frame_a"),
+                    Signal(curve, t, name="curve"),
+                    Signal(np.array([30, 31], dtype="u1"), t, name="level"),
+                ]
+            )
+            ecu = np.array([(1,), (2,)], dtype=[("ecu", "u1")])
+            mdf.append(Signal(ecu, t, name="status", master_metadata=("ecu/time", 1)))
+            ecu = np.array([(3,), (4,)], dtype=[("ecu/time", "u1")])
+            mdf.append(
+                [
+                    Signal(ecu, t, name="status", master_metadata=("ecu_time_0", 1)),
+                    Signal(np.array([5, 6], dtype="u1"), t, name="ecu_time"),
+                ]
+            )
+            long = "s_" + "x" * 54  # MATLAB keeps 63 characters of a name
+            fields = np.array([(1, 11), (2, 12)], dtype=[(long[2:], "u1"), (long + "_0", "u1")])
+            mdf.append([Signal(fields, t, name="s"), Signal(np.array([100, 101], dtype="u1"), t, name=long)])
+            mdf.save(path, overwrite=True)
+
+        with MDF(path) as mdf:
+            mdf.export("mat", filename=path.with_name("member_names_mat.mat"), single_time_base=False)
+            mat = loadmat(next(path.parent.glob("member_names_mat*.mat")))
+            names = {"DG0_frame_a": [100, 101], "DG0_curve_0_": [7, 8], "DG0_curve_0__1": [0, 2]}
+            names |= {"DG0_level": [30, 31], "DG0_frame_panel_level": [21, 22]}
+            names |= {f"DG3_{long}": [100, 101], f"DG3_{long}__1": [1, 2]}
+            for name, values in names.items():
+                self.assertEqual(mat[name].ravel().tolist(), values, name)
+            self.assertNotIn("DG0_level_1", mat)
+            self.assertLessEqual(max(map(len, mat)), 63)
+
+            hdf_path = path.with_name("member_names_hdf.hdf")
+            mdf.export("hdf5", filename=hdf_path, single_time_base=False, use_display_names=False)
+            with h5py.File(hdf_path) as hdf:
+                names = {"ChannelGroup_0/ecu_time": [0.0, 1.0], "ChannelGroup_0/ecu_time_1": [1, 2]}
+                names |= {"ChannelGroup_1/ecu/time": [0.0, 1.0], "ChannelGroup_1/ecu_1": [1, 2]}
+                names |= {"ChannelGroup_2/ecu_time": [5, 6], "ChannelGroup_2/ecu_time_0_1": [3, 4]}
+                for name, values in names.items():
+                    self.assertEqual(hdf[name][()].tolist(), values, name)
+
     @unittest.skipIf(importlib.util.find_spec("pyarrow") is None, "pyarrow is not installed")
     def test_export_parquet_text_and_arrays(self) -> None:
         import pyarrow as pa
@@ -284,6 +365,30 @@ class TestMDF4(unittest.TestCase):
         self.assertEqual(table.schema.field("flag").type, pa.bool_())
         self.assertEqual(table.column("flag").to_pylist(), [True, False])
         self.assertEqual(table.column("counts").to_pylist(), [[1, -2], [3, 4]])
+
+    @unittest.skipIf(importlib.util.find_spec("h5py") is None, "h5py is not installed")
+    def test_export_hdf5_single_time_base_text_and_arrays(self) -> None:
+        import h5py
+
+        timestamps = np.array([1.0, 2.0])
+        gear = {"val_0": 0, "text_0": "Park", "default_addr": "Fault"}
+        maps = np.rec.fromarrays([np.arange(12.0).reshape(2, 2, 3)], dtype=[("map", "<f8", (2, 3))])
+        with MDF(version="4.10") as mdf:
+            mdf.append(
+                [
+                    Signal(np.array([0, 5], dtype=np.uint8), timestamps, name="gear", conversion=gear),
+                    Signal(np.array([b"ok", "Grün".encode()]), timestamps, name="state", encoding="utf-8"),
+                    Signal(maps, timestamps, name="map"),
+                ]
+            )
+            path = Path(self.tempdir.name) / "export.hdf"
+            mdf.export("hdf5", filename=path, single_time_base=True, time_from_zero=False)
+
+        with h5py.File(path, "r") as hdf:
+            group = hdf[str(path)]
+            self.assertEqual(group["gear"][()].tolist(), [b"Park", b"Fault"])
+            self.assertEqual(group["state"][()].tolist(), [b"ok", "Grün".encode()])
+            np.testing.assert_array_equal(group["map"][()], maps["map"], strict=True)
 
     def test_extend_canopen(self) -> None:
         dates = np.array(
@@ -448,6 +553,26 @@ class TestMDF4(unittest.TestCase):
                     self.assertEqual(
                         (out_header.start_time, out_header.tz_offset, out_header.daylight_save_time),
                         (header.start_time, 60, 60),
+                    )
+
+    def test_time_from_zero_keeps_time_zone(self) -> None:
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(np.arange(4, dtype="f8"), np.arange(4, dtype="f8"), name="x"))
+            header = mdf.header
+            assert isinstance(header, v4b.HeaderBlock)
+            # Central European Summer Time
+            header.tz_offset, header.daylight_save_time = 60, 60
+            operations: dict[str, Callable[[], MDF]] = {
+                "cut": lambda: mdf.cut(start=1, time_from_zero=True),
+                "resample": lambda: mdf.resample(np.array([1.0, 2.0, 3.0]), time_from_zero=True),
+            }
+            for name, operation in operations.items():
+                with self.subTest(name), operation() as out:
+                    out_header = out.header
+                    assert isinstance(out_header, v4b.HeaderBlock)
+                    self.assertEqual(
+                        (out_header.start_time, out_header.tz_offset, out_header.daylight_save_time),
+                        (header.start_time + timedelta(seconds=1), 60, 60),
                     )
 
     def test_dataframe_text_stays_utf8(self) -> None:
@@ -1049,6 +1174,24 @@ class TestMDF4(unittest.TestCase):
                     np.testing.assert_array_equal(signal.samples, values[:count], strict=True)
                     if count:
                         np.testing.assert_array_equal(np.asarray(signal.invalidation_bits), invalid, strict=True)
+
+    def test_select_100_channels_with_invalidation_bits(self) -> None:
+        # from 100 channels of a group select slices the records itself
+        timestamps = np.arange(3, dtype=np.float64)
+        invalid = np.array([False, True, False])
+        signals = [
+            Signal(np.arange(3, dtype=np.int32) + i, timestamps, name=f"s{i}", invalidation_bits=invalid)
+            for i in range(100)
+        ]
+        with MDF(version="4.10") as mdf:
+            mdf.append(signals)
+            source = mdf.save(Path(self.tempdir.name) / "select_100.mf4", overwrite=True)
+
+        with MDF(source) as mdf:
+            selected = mdf.select([f"s{i}" for i in range(100)])
+
+        np.testing.assert_array_equal(selected[99].samples, np.array([99, 100, 101], dtype=np.int32), strict=True)
+        np.testing.assert_array_equal(np.asarray(selected[99].invalidation_bits), invalid, strict=True)
 
     def test_attachment_blocks_with_padded_block_len(self) -> None:
         original_data = [f"attachment {i}".encode() for i in range(3)]

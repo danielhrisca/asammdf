@@ -4,12 +4,14 @@ from unittest import mock
 
 from PySide6 import QtCore, QtTest, QtWidgets
 
+from asammdf.blocks.utils import load_can_database
 from asammdf.gui.dialogs.channel_group_info import ChannelGroupInfoDialog
 from asammdf.gui.dialogs.channel_info import ChannelInfoDialog
 from asammdf.gui.widgets.numeric import Numeric
 from asammdf.gui.widgets.plot import Plot
 from asammdf.gui.widgets.tabular import Tabular
 from test.asammdf.gui.widgets.test_BaseFileWidget import TestFileWidget
+from test.test_CAN_bus_logging import can_logging
 
 # Note: If it's possible and make sense, use self.subTests
 # to avoid initializing widgets multiple times and consume time.
@@ -495,6 +497,40 @@ class TestTabChannels(TestFileWidget):
         self.assertEqual(len(self.widget.mdi_area.subWindowList()), 2)
         widget_types = {w.widget().__class__.__name__ for w in self.widget.mdi_area.subWindowList()}
         self.assertSetEqual({"Plot"}, widget_types)
+
+    def test_SaveOfflineWindows_same_channel_name(self):
+        """Plot and Numeric windows with "x" of 0x200 load "x" of 0x200 again, although 0x100 also has "x"."""
+        dbc = load_can_database(
+            "same_name.dbc",
+            contents='VERSION ""\n\n'
+            + "".join(
+                f'BO_ {can_id} M{can_id}: 8 Vector__XXX\n SG_ x : 8|16@1+ (1,0) [0|8000] "" Vector__XXX\n'
+                for can_id in (0x100, 0x200)
+            ),
+        )
+        measurement_file = pathlib.Path(self.test_workspace, "same_name.mf4")
+        saved_dspf = pathlib.Path(self.test_workspace, "same_name.dspf")
+        with (
+            can_logging([0x100, 0x200], [0, 0], [0.5, 0.25]) as mdf,
+            mdf.extract_bus_logging({"CAN": [(dbc, 0)]}) as decoded,
+        ):
+            decoded.save(measurement_file)
+        self.setUpFileWidget(measurement_file=measurement_file, default=True)
+
+        for window_type in ("Plot", "Numeric"):
+            entry = {"type": "channel", "name": "x", "group_index": 1, "channel_index": 1, "ranges": []}
+            self.widget.add_window((window_type, [entry | {"uuid": window_type}]))
+        self.widget.save_channel_list(file_name=saved_dspf)
+        self.widget.load_channel_list(file_name=saved_dspf, show_progress=False)
+
+        self.assertListEqual(self.get_sub_windows(), ["Numeric", "Plot"])
+        for sub_window in self.widget.mdi_area.subWindowList():
+            widget = sub_window.widget()
+            if isinstance(widget, Plot):
+                signals = widget.plot.signals
+            else:
+                signals = [signal.signal for signal in widget.channels.backend.signals]
+            self.assertListEqual([signal.samples[0] for signal in signals], [2])
 
     def test_PushButton_SelectAll(self):
         """
