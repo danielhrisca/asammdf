@@ -700,7 +700,7 @@ class TestPushButtonApply(TestBatchWidget):
         output_file = Path(self.test_workspace, self.default_test_file)
 
         with OpenMDF(self.measurement_file) as mdf_file:
-            self.start_time = mdf_file.start_time.astimezone().replace(tzinfo=None)
+            self.start_time = mdf_file.start_time
             self.ts_min = min(
                 [
                     ch.timestamps.min()

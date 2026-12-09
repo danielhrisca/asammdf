@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 from collections.abc import Callable
 import csv
+from datetime import timedelta
 import importlib.util
 from io import BytesIO
 from pathlib import Path
@@ -528,6 +529,26 @@ class TestMDF4(unittest.TestCase):
                     self.assertEqual(
                         (out_header.start_time, out_header.tz_offset, out_header.daylight_save_time),
                         (header.start_time, 60, 60),
+                    )
+
+    def test_time_from_zero_keeps_time_zone(self) -> None:
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(np.arange(4, dtype="f8"), np.arange(4, dtype="f8"), name="x"))
+            header = mdf.header
+            assert isinstance(header, v4b.HeaderBlock)
+            # Central European Summer Time
+            header.tz_offset, header.daylight_save_time = 60, 60
+            operations: dict[str, Callable[[], MDF]] = {
+                "cut": lambda: mdf.cut(start=1, time_from_zero=True),
+                "resample": lambda: mdf.resample(np.array([1.0, 2.0, 3.0]), time_from_zero=True),
+            }
+            for name, operation in operations.items():
+                with self.subTest(name), operation() as out:
+                    out_header = out.header
+                    assert isinstance(out_header, v4b.HeaderBlock)
+                    self.assertEqual(
+                        (out_header.start_time, out_header.tz_offset, out_header.daylight_save_time),
+                        (header.start_time + timedelta(seconds=1), 60, 60),
                     )
 
     def test_dataframe_text_stays_utf8(self) -> None:
