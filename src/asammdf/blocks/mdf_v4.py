@@ -1239,8 +1239,12 @@ class MDF4(MDF_Common[Group]):
                 invalidation_split_size = (max_size // samples_size) * invalidation_size
                 split_size = max_size
 
-            buffer = bytearray(split_size)
+            # a block that fills a fragment is yielded as is, the buffer is only needed to split or join blocks.
+            # get_master() reads the timestamps of a master-only group from the fragment, so it keeps the buffer
+            master_only = len(group.channels) == 1 and group.channels[0].channel_type == v4c.CHANNEL_TYPE_MASTER
+            buffer = bytearray(split_size if master_only else 0)
             buffer_view = memoryview(buffer)
+            block = b""
 
             invalidation_split_size = int(invalidation_split_size)
 
@@ -1311,14 +1315,11 @@ class MDF4(MDF_Common[Group]):
 
                         if matrix_size != original_size:
                             new_data = (
-                                frombuffer(new_data[:matrix_size], dtype=uint8)
-                                .reshape((cols, lines))
-                                .T.ravel()
-                                .tobytes()
+                                frombuffer(new_data[:matrix_size], dtype=uint8).reshape((cols, lines)).T.tobytes()
                                 + new_data[matrix_size:]
                             )
                         else:
-                            new_data = frombuffer(new_data, dtype=uint8).reshape((cols, lines)).T.ravel().tobytes()
+                            new_data = frombuffer(new_data, dtype=uint8).reshape((cols, lines)).T.tobytes()
 
                 if block_limit is not None:
                     new_data = new_data[:block_limit]
@@ -1387,6 +1388,13 @@ class MDF4(MDF_Common[Group]):
                         inv_size -= delta
                         invalidation_offset = invalidation_record_offset
 
+                if block:
+                    if not buffer:
+                        buffer = bytearray(split_size)
+                        buffer_view = memoryview(buffer)
+                    buffer_view[:cur_size] = block
+                    block = b""
+
                 while original_size >= split_size - cur_size:
                     if cur_size:
                         take = split_size - cur_size
@@ -1432,7 +1440,14 @@ class MDF4(MDF_Common[Group]):
                             has_yielded = True
 
                     else:
-                        buffer_view[:split_size] = new_data[:split_size]
+                        if original_size == split_size and isinstance(new_data, bytes) and not master_only:
+                            chunk = new_data
+                        else:
+                            if not buffer:
+                                buffer = bytearray(split_size)
+                                buffer_view = memoryview(buffer)
+                            buffer_view[:split_size] = new_data[:split_size]
+                            chunk = buffer
                         new_data = new_data[split_size:]
                         if rm and invalidation_size:
                             invalidation_data_ = new_invalidation_data[:invalidation_split_size]
@@ -1441,14 +1456,14 @@ class MDF4(MDF_Common[Group]):
                         if record_count is not None:
                             if rm and invalidation_size:
                                 yield Fragment(
-                                    buffer[:record_count],
+                                    chunk[:record_count],
                                     offset // samples_size,
                                     _count,
                                     invalidation_data_[:invalidation_record_count],
                                 )
                                 invalidation_record_count -= len(invalidation_data_)
                             else:
-                                __data = buffer[:record_count]
+                                __data = chunk[:record_count]
                                 _count = len(__data) // samples_size
                                 yield Fragment(__data, offset // samples_size, _count, None)
                             has_yielded = True
@@ -1460,10 +1475,10 @@ class MDF4(MDF_Common[Group]):
                         else:
                             if rm and invalidation_size:
                                 _count = split_size // samples_size
-                                yield Fragment(buffer, offset // samples_size, _count, invalidation_data_)
+                                yield Fragment(chunk, offset // samples_size, _count, invalidation_data_)
                             else:
                                 _count = split_size // samples_size
-                                yield Fragment(buffer, offset // samples_size, _count, None)
+                                yield Fragment(chunk, offset // samples_size, _count, None)
                             has_yielded = True
 
                     offset += split_size
@@ -1485,7 +1500,10 @@ class MDF4(MDF_Common[Group]):
                     break
 
                 if original_size > 0:
-                    buffer_view[cur_size : cur_size + original_size] = new_data[:original_size]
+                    if cur_size or master_only:
+                        buffer_view[cur_size : cur_size + original_size] = new_data[:original_size]
+                    else:
+                        block = new_data[:original_size]
                     cur_size += original_size
 
                     if rm and invalidation_size:
@@ -1503,7 +1521,7 @@ class MDF4(MDF_Common[Group]):
                     tt = perf_counter()
 
             if cur_size:
-                data_ = buffer[:cur_size]
+                data_ = bytes(block) if block else buffer[:cur_size]
                 if rm and invalidation_size:
                     invalidation_data_ = b"".join(invalidation_data)
                 if record_count is not None:
