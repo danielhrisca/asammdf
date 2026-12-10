@@ -2826,7 +2826,7 @@ class MDF:
                     writer.writerow(names_row)
 
                     if kwargs.get("add_units", False):
-                        units_row = [units[name] for name in names_row]
+                        units_row = [units.get(name, "") for name in names_row]
                         writer.writerow(units_row)
 
                     for col in df:
@@ -2984,7 +2984,7 @@ class MDF:
                         writer.writerow(names_row)
 
                         if add_units:
-                            units_row = [units[name] for name in names_row]
+                            units_row = [units.get(name, "") for name in names_row]
                             writer.writerow(units_row)
 
                         for col in df:

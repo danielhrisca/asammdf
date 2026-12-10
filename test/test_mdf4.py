@@ -275,6 +275,22 @@ class TestMDF4(unittest.TestCase):
                     self.assertEqual(rows[0], ["timestamps", "arr", "arr[0]", "arr[1]"])
                     self.assertEqual(rows[1:3], [["s", "V", "V", "V"], ["0.0", "[1 2]", "1", "2"]])
 
+    def test_export_csv_units_with_structure(self) -> None:
+        frame = np.array([(1, 10), (2, 20)], dtype=[("a", "u1"), ("b", "u1")])
+        t = [0.0, 1.0]
+        path = Path(self.tempdir.name) / "structure_units.csv"
+        with MDF(version="4.10") as mdf:
+            speed = Signal(np.array([5, 6], dtype="u1"), t, name="speed", unit="km/h")
+            mdf.append([Signal(frame, t, name="frame"), speed])
+            for single_time_base in (True, False):
+                with self.subTest(single_time_base=single_time_base):
+                    csv_path = path.with_name(f"structure_units_{single_time_base}.csv")
+                    mdf.export("csv", filename=csv_path, single_time_base=single_time_base, add_units=True)
+                    with open(next(path.parent.glob(f"{csv_path.stem}*.csv")), newline="") as csv_file:
+                        units, first = list(csv.DictReader(csv_file))[:2]
+                    self.assertEqual((units["timestamps"], units["frame.a"], units["speed"]), ("s", "", "km/h"))
+                    self.assertEqual((first["frame.a"], first["frame.b"], first["speed"]), ("1", "10", "5"))
+
     @unittest.skipIf(
         importlib.util.find_spec("scipy") is None or importlib.util.find_spec("h5py") is None,
         "scipy or h5py is not installed",
@@ -1509,6 +1525,44 @@ class TestMDF4(unittest.TestCase):
             self.assertEqual(list(df.columns), ["frame.frame.a", "frame.frame.b", "frame.a", "frame.b"])
             self.assertEqual(df["frame.b"].tolist(), [1, 2, 3])
             self.assertEqual(df["frame.frame.a"].tolist(), [10, 20, 30])
+
+    def test_extend_structure_invalidation_bits(self) -> None:
+        # append gives the structure and each member a bit, extend gets one mask per signal
+        t = np.arange(4, dtype="<f8")
+        invalid = np.array([False, True, False, True])
+        record = np.zeros(4, dtype=[("frame.a", "u1"), ("frame.b", "<u4")])
+        record["frame.b"] = [10, 11, 12, 13]
+        plain = np.arange(4, dtype=np.int16)
+        raw = {"plain": ~invalid, "frame": invalid}
+
+        # the first case writes the file, the others read its masks, which keep their origin
+        for case in ("raw", "extend from file", "append from file"):
+            with self.subTest(case), MDF(version="4.10") as mdf:
+                if case != "raw":
+                    with MDF(Path(TestMDF4.tempdir.name) / "extended_raw.mf4") as source:
+                        from_file = {
+                            name: source.get(name, ignore_invalidation_bits=True).invalidation_bits for name in raw
+                        }
+                first = from_file if case == "append from file" else raw
+                rest = from_file if case == "extend from file" else raw
+                mdf.append(
+                    [
+                        Signal(record[:2], t[:2], name="frame", invalidation_bits=first["frame"][:2]),
+                        Signal(plain[:2], t[:2], name="plain", invalidation_bits=first["plain"][:2]),
+                    ]
+                )
+                mdf.extend(0, [(t[2:], None), (record[2:], rest["frame"][2:]), (plain[2:], rest["plain"][2:])])
+                name = case.replace(" ", "_")
+                outfile = mdf.save(Path(TestMDF4.tempdir.name) / f"extended_{name}.mf4", overwrite=True)
+
+                with MDF(outfile) as saved:
+                    self.assertEqual(saved.get("frame").samples["frame.b"].tolist(), [10, 12])
+                    np.testing.assert_array_equal(
+                        saved.get("frame.b").samples, np.array([10, 12], dtype="<u4"), strict=True
+                    )
+                    np.testing.assert_array_equal(
+                        saved.get("plain").samples, np.array([1, 3], dtype=np.int16), strict=True
+                    )
 
     def test_nested_structure_save(self) -> None:
         t = np.arange(3, dtype="<f8")
