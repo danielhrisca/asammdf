@@ -235,6 +235,19 @@ class TestSortDataBlock(unittest.TestCase):
         self.assertEqual(sort_data_block(data, partial_records, {record_id: 2}, 8, None), b"")
         self.assertEqual(partial_records, {record_id: [b"ab"]})
 
+    def test_one_bytes_object_per_record_id(self) -> None:
+        # id 1 has 2 byte records, id 2 has VLSD records, the last record is incomplete
+        data = b"\x01AA\x02\x03\x00\x00\x00xyz\x01BB\x02\x00\x00\x00\x00\x01C"
+        partial_records: dict[int, list[bytes]] = {1: [], 2: []}
+        self.assertEqual(sort_data_block(data, partial_records, {2: 0, 1: 2}, 1, None), b"\x01C")
+        self.assertEqual(partial_records, {1: [b"AABB"], 2: [b"\x03\x00\x00\x00xyz\x00\x00\x00\x00"]})
+
+    def test_unknown_record_id(self) -> None:
+        # the records before the unknown ID are kept
+        partial_records: dict[int, list[bytes]] = {1: []}
+        self.assertEqual(sort_data_block(b"\x01AA\x09BB\x01CC", partial_records, {1: 2}, 1, None), b"")
+        self.assertEqual(partial_records, {1: [b"AA"]})
+
 
 class TestExtract(unittest.TestCase):
     def test_vlsd_length_beyond_data(self) -> None:

@@ -48,109 +48,164 @@
 
 char err_string[1024];
 
+struct sort_group
+{
+  uint64_t id;
+  uint64_t size;
+  PyObject *mlist;
+  Py_ssize_t total;
+  PyObject *out;
+  unsigned char *ptr;
+};
+
+static int compare_sort_group(const void *a, const void *b)
+{
+  uint64_t x = ((const struct sort_group *)a)->id, y = ((const struct sort_group *)b)->id;
+  return (x > y) - (x < y);
+}
+
+// binary search, the groups are sorted by record ID
+static inline Py_ssize_t find_sort_group(const struct sort_group *groups, Py_ssize_t n_groups, uint64_t rec_id)
+{
+  Py_ssize_t lo = 0, hi = n_groups;
+  while (lo < hi) {
+    Py_ssize_t mid = lo + (hi - lo) / 2;
+    if (groups[mid].id < rec_id)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo < n_groups && groups[lo].id == rec_id ? lo : -1;
+}
+
 
 static PyObject *sort_data_block(PyObject *self, PyObject *args)
 {
-  uint64_t id_size = 0, position = 0, size;
-  uint64_t rec_size, length, rec_id;
-  PyObject *signal_data, *partial_records, *record_size, *optional, *mlist;
-  PyObject *bts, *key, *value, *rem = NULL;
-  unsigned char *buf, *end, *orig;
+  uint64_t id_size = 0, position = 0, size, rec_id, length;
+  uint64_t rec_size;
+  PyObject *signal_data, *partial_records, *record_size, *optional = NULL;
+  PyObject *key, *value, *rem = NULL;
+  unsigned char *buf, *orig;
+  struct sort_group *groups = NULL;
+  Py_ssize_t n_groups = 0;
+  int bad = 0;
 
   if (!PyArg_ParseTuple(args, "OOOK|O", &signal_data, &partial_records, &record_size, &id_size, &optional))
-  {
     return NULL;
+
+  n_groups = PyDict_Size(record_size);
+  if (n_groups < 0)
+    return NULL;
+
+  if (n_groups > 0) {
+    groups = (struct sort_group *)calloc((size_t)n_groups, sizeof(*groups));
+    if (!groups)
+      return PyErr_NoMemory();
+
+    Py_ssize_t pos = 0, idx = 0;
+    while (PyDict_Next(record_size, &pos, &key, &value)) {
+      groups[idx].id = PyLong_AsUnsignedLongLong(key);
+      groups[idx].size = PyLong_AsUnsignedLongLong(value);
+      if (PyErr_Occurred())
+        goto cleanup;
+      groups[idx].mlist = PyDict_GetItem(partial_records, key);
+      idx++;
+    }
+    qsort(groups, (size_t)n_groups, sizeof(*groups), compare_sort_group);
   }
-  else
-  {
-    position = 0;
 
-    buf = (unsigned char *)PyBytes_AsString(signal_data);
-    orig = buf;
-    size = (uint64_t)PyBytes_Size(signal_data);
-    end = buf + size;
+  orig = (unsigned char *)PyBytes_AsString(signal_data);
+  if (!orig)
+    goto cleanup;
+  size = (uint64_t)PyBytes_Size(signal_data);
+  buf = orig;
 
-    while ((buf + id_size) < end)
-    {
+  // Pass 1: find the byte count needed per record ID
+  while (position + id_size < size) {
+    rec_id = 0;
+    for (unsigned char i = 0; i < id_size; i++, buf++)
+      rec_id |= ((uint64_t)(*buf)) << (i << 3);
 
-      rec_id = 0;
-      for (unsigned char i = 0; i < id_size; i++, buf++)
-      {
-        rec_id |= (uint64_t)(*buf) << (i << 3);
-      }
-
-      key = PyLong_FromUnsignedLongLong(rec_id);
-      value = PyDict_GetItem(record_size, key);
-
-      if (!value)
-      {
-        rem = PyBytes_FromStringAndSize(NULL, 0);
-        Py_XDECREF(key);
-        return rem;
-      }
-      else
-      {
-        rec_size = PyLong_AsUnsignedLongLong(value);
-      }
-
-      mlist = PyDict_GetItem(partial_records, key);
-
-      if (!mlist)
-      {
-        rem = PyBytes_FromStringAndSize(NULL, 0);
-        Py_XDECREF(key);
-        return rem;
-      }
-
-      Py_XDECREF(key);
-
-      if (rec_size)
-      {
-        /* position + id_size < size holds inside the loop */
-        if (rec_size > size - position - id_size)
-        {
-          break;
-        }
-        bts = PyBytes_FromStringAndSize((const char *)buf, (Py_ssize_t)rec_size);
-        PyList_Append(
-          mlist,
-          bts);
-        Py_XDECREF(bts);
-
-        buf += rec_size;
-      }
-      else
-      {
-        if (4 > size - position - id_size)
-        {
-          break;
-        }
-        /* the VLSD length is an unsigned 32 bit integer, so length cannot wrap in 64 bit */
-        rec_size = (uint32_t)buf[3] << 24 | (uint32_t)buf[2] << 16 | (uint32_t)buf[1] << 8 | (uint32_t)buf[0];
-        length = rec_size + 4;
-        if (length > size - position - id_size)
-        {
-          break;
-        }
-        bts = PyBytes_FromStringAndSize((const char *)buf, (Py_ssize_t)length);
-        PyList_Append(mlist, bts);
-        Py_XDECREF(bts);
-        buf += length;
-      }
-
-      position = (uint64_t)(buf - orig);
+    Py_ssize_t g = find_sort_group(groups, n_groups, rec_id);
+    if (g < 0 || !groups[g].mlist) {
+      bad = 1;
+      break;
     }
 
-    mlist = NULL;
+    rec_size = groups[g].size;
+    if (rec_size) {
+      if (rec_size > size - position - id_size)
+        break;
+      groups[g].total += rec_size;
+      buf += rec_size;
+    }
+    else {
+      if (4 > size - position - id_size)
+        break;
+      rec_size = ((uint32_t)buf[3] << 24) | ((uint32_t)buf[2] << 16) | ((uint32_t)buf[1] << 8) | buf[0];
+      length = rec_size + 4;
+      if (length > size - position - id_size)
+        break;
+      groups[g].total += (Py_ssize_t)length;
+      buf += length;
+    }
 
+    position = (uint64_t)(buf - orig);
+  }
+
+  for (Py_ssize_t g = 0; g < n_groups; g++) {
+    if (groups[g].total > 0) {
+      groups[g].out = PyBytes_FromStringAndSize(NULL, groups[g].total);
+      if (!groups[g].out)
+        goto cleanup;
+      groups[g].ptr = (unsigned char *)PyBytes_AsString(groups[g].out);
+    }
+  }
+
+  // Pass 2: copy records into one contiguous bytes object per record ID
+  buf = orig;
+  unsigned char *stop = orig + position;
+  while (buf < stop) {
+    rec_id = 0;
+    for (unsigned char i = 0; i < id_size; i++, buf++)
+      rec_id |= ((uint64_t)(*buf)) << (i << 3);
+
+    Py_ssize_t g = find_sort_group(groups, n_groups, rec_id);
+    rec_size = groups[g].size;
+    if (rec_size) {
+      memcpy(groups[g].ptr, buf, rec_size);
+      groups[g].ptr += rec_size;
+      buf += rec_size;
+    }
+    else {
+      rec_size = ((uint32_t)buf[3] << 24) | ((uint32_t)buf[2] << 16) | ((uint32_t)buf[1] << 8) | buf[0];
+      length = rec_size + 4;
+      memcpy(groups[g].ptr, buf, (size_t)length);
+      groups[g].ptr += length;
+      buf += length;
+    }
+  }
+
+  for (Py_ssize_t g = 0; g < n_groups; g++) {
+    if (groups[g].out) {
+      if (PyList_Append(groups[g].mlist, groups[g].out) < 0)
+        goto cleanup;
+      Py_CLEAR(groups[g].out);
+    }
+  }
+
+  if (bad)
+    rem = PyBytes_FromStringAndSize(NULL, 0);
+  else
     rem = PyBytes_FromStringAndSize((const char *)(orig + position), (Py_ssize_t)(size - position));
 
-    buf = NULL;
-    orig = NULL;
-    end = NULL;
-
-    return rem;
+cleanup:
+  if (groups) {
+    for (Py_ssize_t g = 0; g < n_groups; g++)
+      Py_XDECREF(groups[g].out);
+    free(groups);
   }
+  return rem;
 }
 
 static Py_ssize_t calc_size(char *buf)
