@@ -2166,6 +2166,9 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
 
   uint8_t *outptr, *inptr, *write;
   uint8_t *pUncomp=NULL, *pUncompTr=NULL, *read, *data_ptr;
+  struct libdeflate_decompressor *decompressor = NULL;
+  LZ4F_dctx *dctx = NULL;
+  ZSTD_DCtx *zstd_dctx = NULL;
 
   char * destination_cursor;
   char * source_cursor, *source_end ;
@@ -2240,77 +2243,32 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
       cycles = count;
     }
 
+    bool direct_transposed = false;
+
     if (block_type == 0) {
       // no compression
       data_ptr = inptr;
     }
     else if ((block_type == 1) || (block_type == 2)) {
       // zlib deflate compression with or without transposition
-
-      // decompress
       if (original_size > current_uncompressed_size) {
-        //printf("\tThr %d new ptr\n", thread_info->idx);
         if (pUncomp) free(pUncomp);
         pUncomp = (uint8_t *) malloc(original_size);
-        //if (!pUncomp) printf("\tThr %d pUncomp error\n", thread_info->idx);
         current_uncompressed_size=original_size;
       }
-      //printf("\tThr %d start decompress %p %d\n", thread_info->idx, inptr, compressed_size);
-      struct libdeflate_decompressor *decompressor = libdeflate_alloc_decompressor();
+      if (!decompressor) {
+        decompressor = libdeflate_alloc_decompressor();
+      }
       libdeflate_zlib_decompress(decompressor,
                                  inptr, compressed_size,
                                  pUncomp, original_size,
                                  NULL);
-      libdeflate_free_decompressor(decompressor);
-
-      //printf("\tThr %d decmpressed\n", thread_info->idx);
-
-      // reverse transposition
-      if (block_type == 2) {
-        cols = param;
-        lines = original_size / cols;
-
-        if (current_out_size < original_size) {
-          //printf("\tThr %d new trtrtrptr\n", thread_info->idx);
-          if (pUncompTr) free(pUncompTr);
-          pUncompTr = (uint8_t *) malloc(original_size);
-          //if (!pUncompTr) printf("\tThr %d pUncompTr error\n", thread_info->idx);
-          current_out_size = original_size;
-        }
-
-        start = clock();
-        read = pUncomp;
-        for (int j = 0; j < (Py_ssize_t)cols; j++)
-        {
-          write = pUncompTr + j;
-          for (int i = 0; i < (Py_ssize_t)lines; i++)
-          {
-            *write = *read++;
-            write += cols;
-          }
-        }
-        end = clock();
-        t7 += end - start;
-
-
-        data_ptr = pUncompTr;
-
-        //printf("\tThr %d transposed\n", thread_info->idx);
-
-      }
-      else {
-        data_ptr = pUncomp;
-      }
     }
     else if ((block_type == 3) || (block_type == 4)) {
       // LZ with or without transposition
-
-      // decompress
       if (original_size > current_uncompressed_size) {
-        //printf("\tThr %d new ptr\n", thread_info->idx);
         if (pUncomp) free(pUncomp);
         pUncomp = (uint8_t *) malloc(original_size);
-        //if (!pUncomp) printf("\tThr %d pUncomp error\n", thread_info->idx);
         current_uncompressed_size=original_size;
       }
 
@@ -2327,26 +2285,26 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
       memset(&options, 0, sizeof options);
       options.stableDst = 1;
 
-      LZ4F_dctx* dctx;
-      { size_t const dctxStatus = LZ4F_createDecompressionContext(&dctx, LZ4F_VERSION);
+      if (!dctx) {
+        size_t const dctxStatus = LZ4F_createDecompressionContext(&dctx, LZ4F_VERSION);
         if (LZ4F_isError(dctxStatus)) {
           snprintf(err_string, 1024, "LZ4F_dctx creation error: %s\n\0", LZ4F_getErrorName(dctxStatus));
-          THREAD_RETURN_NULL();
+          goto thread_cleanup;
         }
       }
+      // the context is reused, a cut frame in the previous block would leave it mid frame
+      LZ4F_resetDecompressionContext(dctx);
 
       LZ4F_frameInfo_t info;
-      size_t consumedSize = 0;
       { size_t const fires = LZ4F_getFrameInfo(dctx, &info, source_cursor, &source_read);
         if (LZ4F_isError(fires)) {
           snprintf(err_string, 1024, "LZ4F_getFrameInfo error: %s\n\0", LZ4F_getErrorName(fires));
-          THREAD_RETURN_NULL();
+          goto thread_cleanup;
         }
       }
 
       source_cursor += source_read;
       source_remain -= source_read;
-
       source_read = source_remain;
 
       while (1)
@@ -2361,7 +2319,7 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
         if (LZ4F_isError (result))
         {
           snprintf(err_string, 1024, "LZ4F_decompress failed with code: %s\n\0", LZ4F_getErrorName(result));
-          THREAD_RETURN_NULL();
+          goto thread_cleanup;
         }
 
         destination_written += destination_write;
@@ -2372,80 +2330,43 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
         destination_cursor = (char *) (pUncomp + destination_written);
         destination_write = destination_size - destination_written;
       }
-
-      LZ4F_freeDecompressionContext (dctx);
-
-      // reverse transposition
-      if (block_type == 4) {
-        cols = param;
-        lines = original_size / cols;
-
-        if (current_out_size < original_size) {
-          //printf("\tThr %d new trtrtrptr\n", thread_info->idx);
-          if (pUncompTr) free(pUncompTr);
-          pUncompTr = (uint8_t *) malloc(original_size);
-          //if (!pUncompTr) printf("\tThr %d pUncompTr error\n", thread_info->idx);
-          current_out_size = original_size;
-        }
-
-        start = clock();
-        read = pUncomp;
-        for (int j = 0; j < (Py_ssize_t)cols; j++)
-        {
-          write = pUncompTr + j;
-          for (int i = 0; i < (Py_ssize_t)lines; i++)
-          {
-            *write = *read++;
-            write += cols;
-          }
-        }
-        end = clock();
-        t7 += end - start;
-
-        data_ptr = pUncompTr;
-
-        //printf("\tThr %d transposed\n", thread_info->idx);
-
-      }
-      else {
-        data_ptr = pUncomp;
-      }
-
     }
-
     else if ((block_type == 5) || (block_type == 6)) {
       // Zstd with or without transposition
-
-      // decompress
       if (original_size > current_uncompressed_size) {
-        //printf("\tThr %d new ptr\n", thread_info->idx);
         if (pUncomp) free(pUncomp);
         pUncomp = (uint8_t *) malloc(original_size);
-        //if (!pUncomp) printf("\tThr %d pUncomp error\n", thread_info->idx);
         current_uncompressed_size=original_size;
       }
-
-      size_t const dSize = ZSTD_decompress(pUncomp, original_size, inptr, compressed_size);
+      if (!zstd_dctx) {
+        zstd_dctx = ZSTD_createDCtx();
+        if (!zstd_dctx) {
+          snprintf(err_string, 1024, "ZSTD_createDCtx failed\n\0");
+          goto thread_cleanup;
+        }
+      }
+      size_t const dSize = ZSTD_decompressDCtx(zstd_dctx, pUncomp, original_size, inptr, compressed_size);
       if (dSize != original_size)
       {
         snprintf(err_string, 1024, "ZSTD_decompress failed\n\0");
-        THREAD_RETURN_NULL();
+        goto thread_cleanup;
       }
+    }
 
-      // reverse transposition
-      if (block_type == 6) {
-        cols = param;
-        lines = original_size / cols;
-
+    if (block_type == 2 || block_type == 4 || block_type == 6) {
+      cols = param;
+      lines = original_size / cols;
+      if (cols == record_size) {
+        // Each byte position of a record is already contiguous across samples.
+        direct_transposed = true;
+        data_ptr = pUncomp;
+      }
+      else {
         if (current_out_size < original_size) {
-          //printf("\tThr %d new trtrtrptr\n", thread_info->idx);
           if (pUncompTr) free(pUncompTr);
           pUncompTr = (uint8_t *) malloc(original_size);
-          //if (!pUncompTr) printf("\tThr %d pUncompTr error\n", thread_info->idx);
           current_out_size = original_size;
         }
-
-        start = clock();
         read = pUncomp;
         for (int j = 0; j < (Py_ssize_t)cols; j++)
         {
@@ -2456,21 +2377,15 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
             write += cols;
           }
         }
-        end = clock();
-        t7 += end - start;
-
+        if (original_size > cols * lines) {
+          memcpy(pUncompTr + cols * lines, pUncomp + cols * lines, (size_t)(original_size - cols * lines));
+        }
         data_ptr = pUncompTr;
-
-        //printf("\tThr %d transposed\n", thread_info->idx);
-
       }
-      else {
-        data_ptr = pUncomp;
-      }
-
     }
-
-    // printf("\tThr %d %d %d\n", thread_info->idx, cycles, max_cycles);
+    else if (block_type != 0) {
+      data_ptr = pUncomp;
+    }
 
     for (int i =0; i<thread_info->signal_count; i++) {
       byte_offset = thread_info->signals[i].byte_offset;
@@ -2478,7 +2393,25 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
 
       write = thread_info->signals[i].data + record_offset * byte_count;
 
-      if (record_size < byte_offset + byte_count)
+      if (direct_transposed) {
+        actual_byte_count = byte_offset < record_size ? MIN(byte_count, record_size - byte_offset) : 0;
+        delta = byte_count - actual_byte_count;
+
+        for (Py_ssize_t k = 0; k < actual_byte_count; k++) {
+          read = data_ptr + (byte_offset + k) * lines;
+          uint8_t *w = write + k;
+          for (Py_ssize_t j = 0; j < cycles; j++) {
+            *w = read[j];
+            w += byte_count;
+          }
+        }
+        if (delta > 0) {
+          for (Py_ssize_t j = 0; j < cycles; j++) {
+            memset(write + j * byte_count + actual_byte_count, 0, (size_t)delta);
+          }
+        }
+      }
+      else if (record_size < byte_offset + byte_count)
       {
         // the channel can start at or after the end of the record
         actual_byte_count = byte_offset < record_size ? record_size - byte_offset : 0;
@@ -2539,6 +2472,10 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
     // printf("\tThr %d set event\n", thread_info->idx);
   }
 
+  thread_cleanup:
+  if (decompressor) libdeflate_free_decompressor(decompressor);
+  if (dctx) LZ4F_freeDecompressionContext(dctx);
+  if (zstd_dctx) ZSTD_freeDCtx(zstd_dctx);
   if (pUncomp) free(pUncomp);
   if (pUncompTr) free(pUncompTr);
   //printf("IDX=%d t1=%lf t2=%lf t3=%lf t4=%lf t5=%lf t6=%lf t7=%lf\n", thread_info->idx, t1, t2, t3, t4, t5, t6, t7);
