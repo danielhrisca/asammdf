@@ -2058,6 +2058,17 @@ class TestMDF4(unittest.TestCase):
                 self.assertEqual(len(ret.samples), len(expected))
                 self.assertTrue(np.allclose(ret.samples, expected))
 
+    def test_save_without_fragments_with_read_fragment_size(self) -> None:
+        samples = np.arange(500, dtype=np.float64)
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(samples, samples * 0.01, name="sig"))
+            mdf.configure(read_fragment_size=2048, write_fragment_size=0)
+            path = mdf.save(Path(self.tempdir.name) / "single.mf4", overwrite=True)
+            self.assertEqual(mdf._mdf._read_fragment_size, 2048)
+
+        with MDF(path) as mdf:
+            self.assertTrue(np.array_equal(mdf.get("sig").samples, samples))
+
     def test_concatenate_different_channel_names(self) -> None:
         t = np.arange(3, dtype="f8")
         with MDF() as first, MDF() as second:
