@@ -61,6 +61,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         "read_split_count",
         "record",
         "record_size",
+        "signal_invalidation_bits_nr",
         "signal_types",
         "single_channel_dtype",
         "sorted",
@@ -81,6 +82,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         self.sorted: bool
         self.string_dtypes: list[np.dtype[np.bytes_]] = []
         self._data_blocks: list[DataBlockInfo] | Iterator[DataBlockInfo] | tuple[DataBlockInfo] | Exception = []
+        self.signal_invalidation_bits_nr: dict[int, int] = {}
         self.signal_types: _ST = []
         self.single_channel_dtype: DTypeLike | None = None
         self.uses_ld = False
