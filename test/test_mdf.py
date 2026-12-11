@@ -945,6 +945,37 @@ class TestMDF(unittest.TestCase):
         self.assertEqual(mdf.to_dataframe().index.tolist(), np.arange(10, dtype="f8").tolist())
         mdf.close()
 
+    def test_to_dataframe_invalidation_with_duplicate_timestamps(self) -> None:
+        cases = [
+            (
+                np.array([0.0, 1.0, 1.0, 2.0, 3.0]),
+                np.array([False, True, False, False, False]),
+                [10.0, 30.0, 40.0, 50.0],
+            ),
+            (
+                np.array([0.0, 1.0, 1.0, 2.0, 3.0]),
+                np.array([False, False, False, False, True]),
+                [10.0, 20.0, 40.0, np.nan],
+            ),
+            (
+                np.array([0.0, 1.0, 2.0, 3.0, 3.0]),
+                np.array([False, True, False, False, False]),
+                [10.0, np.nan, 30.0, 40.0],
+            ),
+        ]
+        samples = np.array([10.0, 20.0, 30.0, 40.0, 50.0])
+
+        for idx, (ts, inv, exp_vals) in enumerate(cases):
+            with self.subTest(case=idx):
+                with MDF() as mdf:
+                    mdf.append(Signal(samples=samples, timestamps=ts, name="sig", invalidation_bits=inv))
+                    df = mdf.to_dataframe(use_interpolation=False)
+                    iter_df = concat(list(mdf.iter_to_dataframe(use_interpolation=False)))
+                self.assertEqual(df.index.tolist(), [0.0, 1.0, 2.0, 3.0])
+                np.testing.assert_allclose(df["sig"].to_numpy(), exp_vals, equal_nan=True)
+                dedup_iter = iter_df[~iter_df.index.duplicated(keep="first")]
+                np.testing.assert_allclose(dedup_iter["sig"].to_numpy(), exp_vals, equal_nan=True)
+
     def test_search(self) -> None:
         sigs = [
             Signal(
