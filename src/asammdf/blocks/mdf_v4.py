@@ -7042,6 +7042,17 @@ class MDF4(MDF_Common[Group]):
                 else:
                     dtype_, byte_size, byte_offset, bit_offset = time_ch.record_info
 
+                    full = (
+                        fragment is None
+                        and record_offset == 0
+                        and record_count is None
+                        and record_size
+                    )
+                    file_name = ""
+                    if group.data_location == v4c.LOCATION_ORIGINAL_FILE and self._mapped_file is not None:
+                        file_name = self._mapped_file.name
+                    elif group.data_location == v4c.LOCATION_TEMPORARY_FILE:
+                        file_name = self._tempfile.name
                     if one_piece:
                         if data is None:
                             raise RuntimeError("data is None")
@@ -7057,6 +7068,49 @@ class MDF4(MDF_Common[Group]):
 
                         t = frombuffer(buffer, dtype=dtype_)
 
+                    elif full and os.path.isabs(file_name) and validate_blocks(group.data_blocks, record_size):
+                        if group.data_location == v4c.LOCATION_TEMPORARY_FILE:
+                            # the native reader opens the file by name and must see buffered writes
+                            self._tempfile.flush()
+                        raw = get_channel_raw_bytes_complete(
+                            group.data_blocks,
+                            [(byte_offset, byte_size, -1)],
+                            file_name,
+                            cycles_nr,
+                            record_size,
+                            0,
+                            index,
+                            THREAD_COUNT,
+                        )[0][0]
+                        t = frombuffer(raw, dtype=dtype_)
+                    elif (
+                        full
+                        and byte_offset + byte_size <= record_size
+                        and all(
+                            b.block_type
+                            and b.block_type % 2 == 0
+                            and b.param == record_size
+                            and b.original_size % record_size == 0
+                            and b.block_limit is None
+                            for b in group.data_blocks
+                        )
+                    ):
+                        stream = (
+                            self._tempfile
+                            if group.data_location == v4c.LOCATION_TEMPORARY_FILE
+                            else typing.cast(FileLike | mmap.mmap, self._file)
+                        )
+                        parts = []
+                        for b in group.data_blocks:
+                            stream.seek(b.address)
+                            raw = decompress(stream.read(b.compressed_size), b.block_type, b.original_size)
+                            lines = b.original_size // record_size
+                            parts.append(
+                                frombuffer(raw, dtype=uint8)
+                                .reshape((record_size, lines))[byte_offset : byte_offset + byte_size]
+                                .tobytes(order="F")
+                            )
+                        t = frombuffer(bytearray().join(parts), dtype=dtype_)
                     else:
                         # get data
                         if fragment is None:

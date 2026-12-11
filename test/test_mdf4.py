@@ -2214,6 +2214,28 @@ class TestMDF4(unittest.TestCase):
             self.assertEqual(len(recs), keep)
             self.assertTrue(np.allclose(recs["x"], samples[:keep]))
 
+    def test_get_master_fast_paths(self) -> None:
+        timestamps = np.linspace(0.0, 4.99, 500)
+        path = Path(self.tempdir.name) / "get_master_fast.mf4"
+        # compression None keeps the appended data in the temporary file
+        for use_ld in (False, True):
+            for compression, use_native in ((2, False), (0, True), (None, True)):
+                mdf = MDF(version="4.20", use_ld_blocks=use_ld)  # type: ignore[call-arg]
+                mdf.append(Signal(np.arange(500, dtype=np.float32), timestamps, name="sig"))
+                if compression is not None:
+                    mdf.save(path, overwrite=True, compression=compression)
+                    mdf.close()
+                    mdf = MDF(path)
+                with (
+                    mdf,
+                    patch("asammdf.blocks.mdf_v4.validate_blocks", return_value=use_native),
+                    patch.object(mdf._mdf, "_load_data", side_effect=AssertionError("unexpected _load_data")),
+                ):
+                    self.assertEqual(mdf.groups[0].uses_ld, use_ld)
+                    master = mdf.get_master(0)
+                np.testing.assert_array_equal(master, timestamps, strict=True)
+                self.assertTrue(master.flags.writeable)
+
 
 if __name__ == "__main__":
     unittest.main()
