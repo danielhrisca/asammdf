@@ -2360,13 +2360,9 @@ unit: {self.unit}
                 bit_offset,
             )
         else:
+            # virtual channels have no bytes in the record
             self.dtype = np.dtype('V0')
-            self.record_info = RecordInfo(
-                self.dtype,
-                0,
-                start_offset,
-                0,
-            )
+            self.record_info = NoRecordInfo
 
 
 class ChannelGroupKwargs(BlockKwargs, total=False):
