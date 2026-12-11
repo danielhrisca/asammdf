@@ -124,6 +124,34 @@ class TestMDF4(unittest.TestCase):
                         self.assertEqual(len(unmasked.get("flagged")), 5)
                         self.assertEqual(len(unmasked.select(["flagged"], validate=True)[0]), 5)
 
+    def test_virtual_channels_large_group(self) -> None:
+        timestamps = np.arange(5) * 0.001
+        values = np.arange(5, dtype=np.float32)
+        with MDF(version="4.10") as mdf:
+            mdf.append(
+                Signal(
+                    values,
+                    timestamps,
+                    name="value",
+                    flags=Signal.Flags.virtual_master,
+                    virtual_master_conversion={"a": 0.001, "b": 0.0},
+                )
+            )
+            mdf.append(Signal(np.arange(5, dtype=np.uint64), timestamps, name="bus", flags=Signal.Flags.virtual))
+            path = mdf.save(Path(self.tempdir.name) / "virtual_channels.mf4", overwrite=True)
+
+        with MDF(path) as mdf:
+            expected = [mdf.get("value"), mdf.get("bus")]
+            # the reader for groups of 200 MiB and more
+            with (
+                patch("asammdf.blocks.mdf_v4.validate_blocks", return_value=True),
+                patch("asammdf.mdf.validate_blocks", return_value=True),
+            ):
+                for reference in expected:
+                    for signal in mdf.get(reference.name), mdf.select([reference.name])[0]:
+                        np.testing.assert_array_equal(signal.samples, reference.samples, strict=True)
+                        np.testing.assert_array_equal(signal.timestamps, reference.timestamps, strict=True)
+
     def test_invalidation_buffers_are_released(self) -> None:
         cycles = 100_000
         timestamps = np.arange(cycles, dtype=np.float64)
