@@ -460,7 +460,7 @@ class MDF3(MDF_Common[Group]):
 
         else:
             record_id = group.channel_group.record_id
-            cg_size = group.record_size
+            cg_size = group.record_size_map
             if group.data_group.record_id_len <= 2:
                 record_id_nr = group.data_group.record_id_len
             else:
@@ -768,7 +768,7 @@ class MDF3(MDF_Common[Group]):
                 record_size += record_id_nr
                 total_size += record_size * cycles_nr
 
-                grp.record_size = cg_size
+                grp.record_size_map = cg_size
 
             for grp in new_groups:
                 grp.data_location = v23c.LOCATION_ORIGINAL_FILE
@@ -3524,7 +3524,7 @@ class MDF3(MDF_Common[Group]):
             group = self.groups[groups[0][0]]
 
             record_id_nr = group.data_group.record_id_len
-            cg_size = group.record_size
+            cg_size = group.record_size_map
 
             for info in group.data_blocks:
                 address, size, block_size, block_type, param = (

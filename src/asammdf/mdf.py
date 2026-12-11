@@ -1619,7 +1619,7 @@ class MDF:
 
         for i, group in enumerate(self.groups):
             channel_group = group.channel_group
-            record_size = channel_group.samples_byte_nr + channel_group.invalidation_bytes_nr
+            record_size = group.record_size()
 
             stream: FileLike | mmap.mmap | tempfile._TemporaryFileWrapper[bytes]
             if group.data_location == v4c.LOCATION_ORIGINAL_FILE:
@@ -1849,7 +1849,7 @@ class MDF:
                 stream = self._mdf._tempfile
 
             channel_group = gp.channel_group
-            record_size = channel_group.samples_byte_nr + channel_group.invalidation_bytes_nr
+            record_size = gp.record_size()
 
             gp.data_location = v4c.LOCATION_TEMPORARY_FILE
 
@@ -3799,7 +3799,7 @@ class MDF:
                 index = cg_translations[group_index] if reorder_channel_groups else group_index
                 if index is None or (last := last_timestamps[i]) is None:
                     continue
-                if cycles_nr := mdf.groups[index].channel_group.cycles_nr:
+                if cycles_nr := mdf.groups[index].cycles():
                     master = mdf.get_master(index, record_count=min(2, cycles_nr)) + offset
                     if len(master):
                         backlogs.append(last - master[0])
@@ -4757,16 +4757,13 @@ class MDF:
                 )
 
             blocks = grp.data_blocks
-            if grp.uses_ld:
-                record_size = grp.channel_group.samples_byte_nr
-            else:
-                record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
+            record_size = grp.record_size()
             if not validate_blocks(blocks, record_size):
                 return self._select_fallback(
                     channels, record_offset, raw, copy_master, ignore_value2text_conversions, record_count, validate
                 )
-            # the data blocks can hold fewer records than the channel group cycle count
-            cycles_nr = min(grp.channel_group.cycles_nr, sum(block.original_size for block in blocks) // record_size)
+
+            cycles_nr = grp.cycles()
             channel_indexes = groups[group_index]
 
             pairs = [(group_index, ch_index) for ch_index in channel_indexes]

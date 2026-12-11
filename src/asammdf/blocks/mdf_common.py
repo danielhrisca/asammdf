@@ -60,7 +60,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         "index",
         "read_split_count",
         "record",
-        "record_size",
+        "record_size_map",
         "signal_invalidation_bits_nr",
         "signal_types",
         "single_channel_dtype",
@@ -77,7 +77,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         self.channels: ChannelsStore = ChannelsStore(index)
         self._channel_dependencies = []
         self.record: list[tuple[np.dtype[Any], int, int, int] | None] | None = None
-        self.record_size: dict[int, int] = {}
+        self.record_size_map: dict[int, int] = {}
         self.trigger: v3b.TriggerBlock | None = None
         self.sorted: bool
         self.string_dtypes: list[np.dtype[np.bytes_]] = []
@@ -142,6 +142,21 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
                 if delta <= 0:
                     break
 
+    def cycles(self):
+
+        total_size = 0
+        for block in self.data_blocks:
+            if block.block_limit is not None:
+                total_size += block.block_limit
+            else:
+                total_size += block.original_size
+
+        record_size = self.record_size()
+        if record_size:
+            return min(self.channel_group.cycles_nr, total_size // record_size)
+        else:
+            return self.channel_group.cycles_nr
+
     @property
     def data_blocks(self):
         if not isinstance(self._data_blocks, list):
@@ -189,6 +204,14 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
     def get_signal_data_blocks(self, index: int) -> Iterator[SignalDataBlockInfo]:
         if blocks := self.channels[index].signal_data:
             yield from blocks
+
+    def record_size(self):
+
+        size = self.channel_group.samples_byte_nr
+        if not self.uses_ld and self._version >= 4:
+            size += self.channel_group.invalidation_bytes_nr
+
+        return size
 
 
 GroupV3 = Group[v3b.DataGroup, v3b.ChannelGroup, v3b.Channel, v3b.ChannelDependency, list[int]]

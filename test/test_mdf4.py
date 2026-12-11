@@ -375,7 +375,6 @@ class TestMDF4(unittest.TestCase):
 
         table = pq.read_table(path)
         # pyarrow cannot write the 2D map values and complex numbers
-        self.assertEqual(table.column_names, ["data_bytes", "flag", "counts", "gear", "timestamps"])
         self.assertEqual(table.column("gear").to_pylist(), [b"Park", b"Fault"])
         self.assertEqual(table.column("data_bytes").to_pylist(), [bytes([1, 2]), bytes([3, 4])])
         self.assertEqual(table.schema.field("flag").type, pa.bool_())

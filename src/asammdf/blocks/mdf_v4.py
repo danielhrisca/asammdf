@@ -578,7 +578,7 @@ class MDF4(MDF_Common[Group]):
                 self._cg_map[cg_addr] = dg_cntr
                 channel_group = grp.channel_group = block
 
-                grp.record_size = cg_size
+                grp.record_size_map = cg_size
 
                 if channel_group.flags & v4c.FLAG_CG_VLSD:
                     # VLDS flag
@@ -2574,9 +2574,7 @@ class MDF4(MDF_Common[Group]):
         seek = self._tempfile.seek
         write = self._tempfile.write
 
-        record_size = gp.channel_group.samples_byte_nr
-        if not gp.uses_ld:
-            record_size += gp.channel_group.invalidation_bytes_nr 
+        record_size = gp.record_size()
 
         if size:
             seek(0, 2)
@@ -3963,9 +3961,7 @@ class MDF4(MDF_Common[Group]):
                             offsets_arr = np.ascontiguousarray(offsets_arr)
                         fields.append((offsets_arr, 8))
 
-        record_size = gp.channel_group.samples_byte_nr
-        if not gp.uses_ld:
-            record_size += gp.channel_group.invalidation_bytes_nr
+        record_size = gp.record_size()
 
         if invalidation_bytes_nr:
             unknown_origin = typing.cast(list[InvalidationArray], inval_bits_map.pop(InvalidationArray.ORIGIN_UNKNOWN))
@@ -4717,10 +4713,7 @@ class MDF4(MDF_Common[Group]):
 
             else:
                 blocks = grp.data_blocks
-                if grp.uses_ld:
-                    record_size = grp.channel_group.samples_byte_nr
-                else:
-                    record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
+                record_size = grp.record_size()
                 cycles_nr = grp.channel_group.cycles_nr
 
                 if (
@@ -5143,7 +5136,7 @@ class MDF4(MDF_Common[Group]):
             invalidation_arrays: list[InvalidationArray | None] = []
 
             byte_offset = channel.byte_offset
-            record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
+            record_size = grp.record_size()
 
             count = 0
             for fragment in fragments:
@@ -5463,10 +5456,7 @@ class MDF4(MDF_Common[Group]):
 
         size = prod(shape, start=(channel.bit_count // 8) or 1)
 
-        if group.uses_ld:
-            record_size = group.channel_group.samples_byte_nr
-        else:
-            record_size = group.channel_group.samples_byte_nr + group.channel_group.invalidation_bytes_nr
+        record_size = group.record_size()
 
         byte_offset = channel.byte_offset
         byte_size = channel.dtype.itemsize
@@ -5885,9 +5875,7 @@ class MDF4(MDF_Common[Group]):
             invalidation_arrays: list[InvalidationArray | None] = []
 
             channel_group = grp.channel_group
-            record_size = channel_group.samples_byte_nr
-            if not grp.uses_ld:
-                record_size += channel_group.invalidation_bytes_nr
+            record_size = grp.record_size()
 
             # fixed; identical across all files in a session
             # prevents size mismatch in concatenate
@@ -6006,10 +5994,7 @@ class MDF4(MDF_Common[Group]):
             channel_group = grp.channel_group
 
             samples_byte_nr = channel_group.samples_byte_nr
-            if grp.uses_ld:
-                record_size = samples_byte_nr
-            else:
-                record_size = channel_group.invalidation_bytes_nr + samples_byte_nr
+            record_size = grp.record_size()
 
             if one_piece:
                 fragment = next(fragments)
@@ -6447,10 +6432,7 @@ class MDF4(MDF_Common[Group]):
             v4c.DATA_TYPE_SIGNED_MOTOROLA,
         )
 
-        if group.uses_ld:
-            record_size = group.channel_group.samples_byte_nr
-        else:
-            record_size = group.channel_group.samples_byte_nr + group.channel_group.invalidation_bytes_nr
+        record_size = group.record_size()
 
         channel = group.channels[ch_nr]
 
@@ -6794,13 +6776,11 @@ class MDF4(MDF_Common[Group]):
                 self._invalidation_cache.clear()
 
                 if len(channels) >= 100:
+                    record_size = grp.record_size()
                     if grp.uses_ld: 
-                        record_size = grp.channel_group.samples_byte_nr
                         invalidation_bytes = fragment.invalidation_data
 
                     else:
-                        record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
-
                         # prepare the invalidation bytes for this group and fragment
                         invalidation_bytes = get_channel_raw_bytes(
                             fragment.data,
@@ -6988,15 +6968,12 @@ class MDF4(MDF_Common[Group]):
             )
 
         time_ch_nr = self.masters_db.get(index, None)
-        channel_group = group.channel_group
-        record_size = channel_group.samples_byte_nr
-        if not group.uses_ld:
-            record_size += channel_group.invalidation_bytes_nr
+        record_size = group.record_size()
 
         if record_count is not None:
             cycles_nr = record_count
         else:
-            cycles_nr = group.channel_group.cycles_nr
+            cycles_nr = group.cycles()
 
         fragment = data
         if fragment:
@@ -9597,7 +9574,7 @@ class MDF4(MDF_Common[Group]):
             group = self.groups[groups[0][0]]
 
             record_id_nr = group.data_group.record_id_len
-            cg_size = group.record_size
+            cg_size = group.record_size_map
 
             match record_id_nr:
                 case 1:
