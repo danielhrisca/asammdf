@@ -4868,7 +4868,6 @@ class MDF:
                 if record_count is not None:
                     master = master[:record_count]
 
-
             for pair, (raw_data, invalidation_bits) in zip(pairs, raw_and_invalidation, strict=False):
                 ch_index = pair[-1]
                 channel = grp.channels[ch_index]
