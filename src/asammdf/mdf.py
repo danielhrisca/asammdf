@@ -6037,8 +6037,15 @@ class MDF:
                             index = pd.Index(group_master, tupleize_cols=False)
 
                             for sig in signals:
-                                sig.samples = sig.samples[idx]
-                                sig.timestamps = sig.timestamps[idx]
+                                if len(sig) == len(diffs):
+                                    sig.samples = sig.samples[idx]
+                                    sig.timestamps = sig.timestamps[idx]
+                                else:
+                                    sig_diffs = np.diff(sig.timestamps, prepend=-np.inf) > 0
+                                    if not np.all(sig_diffs):
+                                        sig_idx = np.argwhere(sig_diffs).flatten()
+                                        sig.samples = sig.samples[sig_idx]
+                                        sig.timestamps = sig.timestamps[sig_idx]
 
                     if not signals:
                         continue
@@ -6531,8 +6538,15 @@ class MDF:
                         index = pd.Index(group_master, tupleize_cols=False)
 
                     for sig in signals:
-                        sig.samples = sig.samples[idx]
-                        sig.timestamps = sig.timestamps[idx]
+                        if len(sig) == len(diffs):
+                            sig.samples = sig.samples[idx]
+                            sig.timestamps = sig.timestamps[idx]
+                        else:
+                            sig_diffs = np.diff(sig.timestamps, prepend=-np.inf) > 0
+                            if not np.all(sig_diffs):
+                                sig_idx = np.argwhere(sig_diffs).flatten()
+                                sig.samples = sig.samples[sig_idx]
+                                sig.timestamps = sig.timestamps[sig_idx]
             else:
                 if use_polars:
                     index = group_master
