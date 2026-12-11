@@ -1551,9 +1551,9 @@ class DataBlockInfo:
         self,
         address: int,
         block_type: int,
-        original_size: int | None,
-        compressed_size: int | None,
-        param: int | None,
+        original_size: int,
+        compressed_size: int,
+        param: int,
         invalidation_block: Optional["InvalidationBlockInfo"] = None,
         block_limit: int | None = None,
         first_timestamp: bytes | None = None,
@@ -1562,8 +1562,8 @@ class DataBlockInfo:
     ) -> None:
         self.address = address
         self.block_type = block_type
-        self.original_size = original_size
-        self.compressed_size = compressed_size
+        self.original_size = original_size or 0
+        self.compressed_size = compressed_size or 0
         self.param = param or 0
         self.invalidation_block = invalidation_block
         self.block_limit = block_limit
@@ -1617,9 +1617,9 @@ class InvalidationBlockInfo(DataBlockInfo):
         self,
         address: int,
         block_type: int,
-        original_size: int | None,
-        compressed_size: int | None,
-        param: int | None,
+        original_size: int,
+        compressed_size: int,
+        param: int,
         all_valid: bool = False,
         block_limit: int | None = None,
     ) -> None:
