@@ -867,6 +867,7 @@ class Signal:  # noqa: PLW1641
         float_interpolation_mode: (
             FloatInterpolationModeType | FloatInterpolation
         ) = FloatInterpolation.LINEAR_INTERPOLATION,
+        index_cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] | None = None,
     ) -> "Signal":
         """Return a new `Signal` interpolated using the `new_timestamps`.
 
@@ -894,21 +895,21 @@ class Signal:  # noqa: PLW1641
 
             .. versionadded:: 6.2.0
 
+        index_cache : dict, optional
+            Empty dictionary used only for this cache and shared between
+            calls. Signals with the same timestamps array and the same
+            `new_timestamps` array then reuse the index of the previous
+            sample instead of computing it again. Only the last index is
+            kept. Clear the dictionary when timestamps are changed in place.
+
+            .. versionadded:: 9.0.0
+
         Returns
         -------
         signal : Signal
             New interpolated `Signal`.
         """
 
-        return self._interp(new_timestamps, integer_interpolation_mode, float_interpolation_mode)
-
-    def _interp(
-        self,
-        new_timestamps: NDArray[Any] | list[float],
-        integer_interpolation_mode: IntInterpolationModeType | IntegerInterpolation,
-        float_interpolation_mode: FloatInterpolationModeType | FloatInterpolation,
-        index_cache: dict[int, tuple[NDArray[Any], NDArray[np.intp]]] | None = None,
-    ) -> "Signal":
         integer_interpolation_mode = IntegerInterpolation(integer_interpolation_mode)
         float_interpolation_mode = FloatInterpolation(float_interpolation_mode)
 
@@ -930,17 +931,18 @@ class Signal:  # noqa: PLW1641
             invalidation_bits: NDArray[np.bool] | None = signal.invalidation_bits
 
             def previous_index() -> NDArray[np.intp]:
-                # the signals of a group share one timestamps array, the cache keeps it alive so its id stays unique
-                cached = index_cache.get(id(signal.timestamps)) if index_cache is not None else None
+                # a group shares one timestamps array, the entry keeps both arrays alive so their ids stay unique
+                key = (id(signal.timestamps), id(new_timestamps))
+                cached = index_cache.get(key) if index_cache is not None else None
                 if cached is not None:
-                    return cached[1]
+                    return cached[2]
                 idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
                 idx -= 1
                 idx[idx < 0] = 0
                 if index_cache is not None:
                     # one entry is enough, signals with their own timestamps would otherwise each keep an index
                     index_cache.clear()
-                    index_cache[id(signal.timestamps)] = (signal.timestamps, idx)
+                    index_cache[key] = (signal.timestamps, new_timestamps, idx)
                 return idx
 
             if not len(signal.samples):

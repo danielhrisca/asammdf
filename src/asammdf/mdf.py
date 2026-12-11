@@ -4589,9 +4589,9 @@ class MDF:
 
             sigs = self.select(channels, raw=True, copy_master=False)
 
-            index_cache: dict[int, tuple[NDArray[Any], NDArray[np.intp]]] = {}
+            index_cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] = {}
             sigs = [
-                sig._interp(
+                sig.interp(
                     raster,
                     integer_interpolation_mode=integer_interpolation_mode,
                     float_interpolation_mode=float_interpolation_mode,
@@ -6004,10 +6004,10 @@ class MDF:
 
                         cycles = len(group_master)
 
-                        index_cache: dict[int, tuple[NDArray[Any], NDArray[np.intp]]] = {}
+                        index_cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] = {}
                         signals = [
                             (
-                                signal._interp(
+                                signal.interp(
                                     master,
                                     integer_interpolation_mode=self._mdf._integer_interpolation,
                                     float_interpolation_mode=self._mdf._float_interpolation,
@@ -6492,10 +6492,10 @@ class MDF:
 
                 cycles = len(group_master)
 
-                index_cache: dict[int, tuple[NDArray[Any], NDArray[np.intp]]] = {}
+                index_cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] = {}
                 signals = [
                     (
-                        signal._interp(
+                        signal.interp(
                             master,
                             integer_interpolation_mode=self._mdf._integer_interpolation,
                             float_interpolation_mode=self._mdf._float_interpolation,
