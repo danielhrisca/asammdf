@@ -1325,8 +1325,11 @@ def contains_imports(string):
             if node.attr in ("importlib", "import_module"):
                 return True
 
-        elif isinstance(node, ast.Assign) and node.attr == 'asammdf_allow_imports':
-            return True
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Attribute):
+                    if target.attr == 'asammdf_allow_imports':
+                        return True
 
     return False
 
