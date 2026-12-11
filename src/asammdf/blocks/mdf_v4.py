@@ -4718,6 +4718,7 @@ class MDF4(MDF_Common[Group]):
 
                 if (
                     data is None
+                    and not raster
                     and validate_blocks(blocks, record_size)
                     and not self._from_filelike
                     and not channel.signal_data
@@ -4759,7 +4760,9 @@ class MDF4(MDF_Common[Group]):
                         (
                             byte_offset, 
                             byte_size, 
-                            channel.pos_invalidation_bit if channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT else -1
+                            channel.pos_invalidation_bit
+                            if channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT and not self._ignore_invalidation_bits
+                            else -1
                         )
                     )
                     channels.append(channel)
@@ -4828,24 +4831,23 @@ class MDF4(MDF_Common[Group]):
                         signal = extracted_signals[0]
                         samples, timestamps, invalidation_bits, encoding = signal[0], None, signal[1], None
 
-                    if record_offset:
-                        if record_count is None:
-                            samples = samples[record_offset:]
-                            timestamps = timestamps[record_offset:]
-                            if invalidation_bits is not None:
-                                invalidation_bits = invalidation_bits[record_offset:]
-                        else:
-                            end = record_offset + record_count
-                            samples = samples[record_offset:end]
-                            timestamps = timestamps[record_offset:end]
-                            if invalidation_bits is not None:
-                                invalidation_bits = invalidation_bits[record_offset:end]
-                    else:
-                        if record_count is not None:
-                            samples = samples[:record_count]
-                            timestamps = timestamps[:record_count]
-                            if invalidation_bits is not None:
-                                invalidation_bits = invalidation_bits[:record_count]
+                    if channel.bit_count == 1 and self._single_bit_uint_as_bool:
+                        samples = array(samples, dtype=bool)
+
+                    # timestamps is None for samples_only
+                    selected = slice(record_offset, None if record_count is None else record_offset + record_count)
+                    samples = samples[selected]
+                    if timestamps is not None:
+                        timestamps = timestamps[selected]
+                    if invalidation_bits is not None:
+                        invalidation_bits = invalidation_bits[selected]
+                        if not ignore_invalidation_bits:
+                            # drop the invalid samples like _get_scalar does
+                            valid = ~invalidation_bits
+                            samples = samples[valid]
+                            if timestamps is not None:
+                                timestamps = timestamps[valid]
+                            invalidation_bits = None
                 else:
                     if (
                         data
