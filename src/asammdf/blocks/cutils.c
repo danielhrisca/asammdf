@@ -1656,8 +1656,9 @@ static PyObject *get_channel_raw_bytes_parallel(PyObject *self, PyObject *args)
                     );
     }
 
-    WaitForMultipleObjects(thread_count, hThreads, true, INFINITE);
+    /* one wait per thread, WaitForMultipleObjects takes at most 64 handles */
     for (int i=0; i< thread_count; i++) {
+      WaitForSingleObject(hThreads[i], INFINITE);
       CloseHandle(hThreads[i]);
     }
 #else
@@ -1938,8 +1939,8 @@ static PyObject *data_block_from_arrays(PyObject *self, PyObject *args)
                       );
       }
 
-      WaitForMultipleObjects(thread_count, hThreads, true, INFINITE);
       for (int i=0; i< thread_count; i++) {
+        WaitForSingleObject(hThreads[i], INFINITE);
         CloseHandle(hThreads[i]);
       }
 #else
@@ -3107,9 +3108,8 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
         }
       }
 
-      WaitForMultipleObjects(thread_count, hThreads, true, INFINITE);
-
       for (int i=0; i< thread_count; i++) {
+        WaitForSingleObject(hThreads[i], INFINITE);
         CloseHandle(hThreads[i]);
         if (thread_info[i].file_name) PyMem_Free(thread_info[i].file_name);
       }

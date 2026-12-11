@@ -13,6 +13,7 @@ from asammdf.blocks.cutils import (
     data_block_from_arrays,
     get_channel_raw_bytes,
     get_channel_raw_bytes_complete,
+    get_channel_raw_bytes_parallel,
     get_invalidation_bits_array,
 )
 from asammdf.blocks.utils import DataBlockInfo
@@ -154,6 +155,35 @@ class TestGetChannelRawBytesComplete(unittest.TestCase):
     def test_channel_outside_record(self) -> None:
         # used to read the next record, and past the end of the block buffer for the last one
         self.assertEqual(self.raw_bytes(6, 2), b"\x00" * 4)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows wait handle limit")
+class TestManyThreads(unittest.TestCase):
+    def test_more_threads_than_wait_objects(self) -> None:
+        # one thread per field, WaitForMultipleObjects takes at most 64 handles
+        count = 65
+        cycles = 100 * count  # one block of 100 records per thread
+        arrays = [np.arange(cycles, dtype="<u8") * count + i for i in range(count)]
+        records = np.column_stack(arrays).tobytes()
+        self.assertEqual(data_block_from_arrays([(a, 8) for a in arrays], cycles, count), records)
+
+        channels = get_channel_raw_bytes_parallel(records, 8 * count, [[8 * i, 8] for i in range(count)], count)
+        self.assertEqual([bytes(c) for c in channels], [a.tobytes() for a in arrays])
+
+        with tempfile.TemporaryDirectory() as tempdir:
+            file_name = str(Path(tempdir) / "records.bin")
+            Path(file_name).write_bytes(records)
+            size = len(records) // count
+            blocks = [
+                DataBlockInfo(
+                    address=i * size, block_type=v4c.DT_BLOCK, original_size=size, compressed_size=size, param=0
+                )
+                for i in range(count)
+            ]
+            ((raw, _),) = get_channel_raw_bytes_complete(
+                blocks, [(8, 8, -1)], file_name, cycles, 8 * count, 0, 0, count
+            )
+        self.assertEqual(bytes(raw), arrays[1].tobytes())
 
 
 if __name__ == "__main__":
