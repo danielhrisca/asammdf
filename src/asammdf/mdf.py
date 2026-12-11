@@ -4805,10 +4805,21 @@ class MDF:
                         )
                     )
 
-            if grp.data_location == v4c.LOCATION_ORIGINAL_FILE:
+            file_name = ""
+            if grp.data_location == v4c.LOCATION_ORIGINAL_FILE and self._mdf._mapped_file is not None:
                 file_name = self._mdf._mapped_file.name
-            else:
+            elif grp.data_location == v4c.LOCATION_TEMPORARY_FILE:
                 file_name = self._mdf._tempfile.name
+
+            # the native reader opens the file by name
+            if not os.path.isabs(file_name):
+                return self._select_fallback(
+                    channels, record_offset, raw, copy_master, ignore_value2text_conversions, record_count, validate
+                )
+
+            if grp.data_location == v4c.LOCATION_TEMPORARY_FILE and sys.platform != "win32":
+                # the native reader must see buffered writes, the Windows temporary file is unbuffered
+                self._mdf._tempfile.flush()
 
             raw_and_invalidation = get_channel_raw_bytes_complete(
                 blocks,
@@ -4984,10 +4995,6 @@ class MDF:
 
         signals = [output_signals[pair] for pair in indexes]
 
-        if copy_master:
-            for signal in signals:
-                signal.timestamps = signal.timestamps.copy()
-
         for signal in signals:
             if (isinstance(raw, dict) and not raw.get(signal.name, __default__)) or not raw:
                 conversion = signal.conversion
@@ -5003,6 +5010,17 @@ class MDF:
 
         if validate:
             signals = [sig.validate(copy=False) for sig in signals]
+
+        # float64 like get_master, after validate and once per shared master
+        converted = {}
+        for signal in signals:
+            timestamps = signal.timestamps
+            if copy_master:
+                signal.timestamps = timestamps.astype(np.float64)
+            else:
+                if id(timestamps) not in converted:
+                    converted[id(timestamps)] = timestamps, timestamps.astype(np.float64, copy=False)
+                signal.timestamps = converted[id(timestamps)][1]
 
         for signal, channel in zip(signals, channels, strict=False):
             if isinstance(channel, str):

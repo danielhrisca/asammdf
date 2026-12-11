@@ -4,6 +4,7 @@ import csv
 from datetime import timedelta
 import importlib.util
 from io import BytesIO
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -129,6 +130,30 @@ class TestMDF4(unittest.TestCase):
                 for signal, reference in zip(actual, expected, strict=True):
                     np.testing.assert_array_equal(signal.samples, reference.samples, strict=True)
                     self.assertEqual(signal.invalidation_bits is None, reference.invalidation_bits is None)
+
+    def test_large_group_relative_path_float32_master(self) -> None:
+        timestamps = np.arange(10, dtype=np.float32)
+        with MDF(version="4.10") as mdf:
+            mdf.append([Signal(np.arange(10, dtype=np.int16), timestamps, name="sig")])
+            mdf.save(Path(self.tempdir.name) / "relative.mf4", overwrite=True)
+
+        cwd = os.getcwd()
+        os.chdir(self.tempdir.name)
+        try:
+            mdf = MDF("relative.mf4")
+        finally:
+            os.chdir(cwd)
+        with mdf:
+            expected = [mdf.get("sig"), *mdf.select(["sig"])]
+            # the reader for groups of 200 MiB and more opens the file again by name
+            with (
+                patch("asammdf.blocks.mdf_v4.validate_blocks", return_value=True),
+                patch("asammdf.mdf.validate_blocks", return_value=True),
+            ):
+                actual = [mdf.get("sig"), *mdf.select(["sig"])]
+        for signal, reference in zip(actual, expected, strict=True):
+            np.testing.assert_array_equal(signal.samples, reference.samples, strict=True)
+            np.testing.assert_array_equal(signal.timestamps, reference.timestamps, strict=True)
 
     def test_all_values_invalid_flag(self) -> None:
         timestamps = np.arange(5, dtype=np.float64)
