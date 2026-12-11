@@ -8461,6 +8461,7 @@ class MDF4(MDF_Common[Group]):
             self.file_history.append(fh)
 
         cg_map = {}
+        original_read_fragment_size = self._read_fragment_size
 
         try:
             defined_texts: dict[bytes | str, int] = {"": 0, b"": 0}
@@ -8534,6 +8535,7 @@ class MDF4(MDF_Common[Group]):
                             chunks = 1
                     else:
                         chunks = 1
+                        self._read_fragment_size = total_size
 
                     data = self._load_data(gp)
 
@@ -9080,6 +9082,8 @@ class MDF4(MDF_Common[Group]):
         else:
             if not file_like:
                 dst_.close()
+        finally:
+            self._read_fragment_size = original_read_fragment_size
 
         if suffix in (".zip", ".mf4z"):
             output_fname = dst.with_suffix(suffix)
