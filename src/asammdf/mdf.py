@@ -4751,10 +4751,6 @@ class MDF:
         for virtual_group, groups in virtual_groups.items():
             group_index = virtual_group
             grp = self._mdf.groups[group_index]
-            if grp.data_location != v4c.LOCATION_ORIGINAL_FILE:
-                return self._select_fallback(
-                    channels, record_offset, raw, copy_master, ignore_value2text_conversions, record_count, validate
-                )
 
             blocks = grp.data_blocks
             record_size = grp.record_size()
@@ -4872,11 +4868,15 @@ class MDF:
                 if record_count is not None:
                     master = master[:record_count]
 
+
             for pair, (raw_data, invalidation_bits) in zip(pairs, raw_and_invalidation, strict=False):
                 ch_index = pair[-1]
                 channel = grp.channels[ch_index]
                 channel_dtype, byte_size, byte_offset, bit_offset = channel.record_info
-                vals = np.frombuffer(raw_data, dtype=channel_dtype)
+                if channel.bit_count:
+                    vals = np.frombuffer(raw_data, dtype=channel_dtype)
+                else:
+                    vals = np.arange(len(master))
 
                 data_type = channel.data_type
 
