@@ -4799,7 +4799,9 @@ class MDF:
                         (
                             byte_offset, 
                             byte_size, 
-                            channel.pos_invalidation_bit if channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT else -1
+                            channel.pos_invalidation_bit
+                            if channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT and not self._mdf._ignore_invalidation_bits
+                            else -1
                         )
                     )
 
@@ -4907,6 +4909,9 @@ class MDF:
                         view = f"{channel_dtype.byteorder}i{vals.itemsize}"
                         if np.dtype(view) != vals.dtype:
                             vals = vals.view(view)
+
+                if channel.bit_count == 1 and self._mdf._single_bit_uint_as_bool:
+                    vals = np.array(vals, dtype=bool)
 
                 conversion = channel.conversion
                 unit = (conversion and conversion.unit) or channel.unit

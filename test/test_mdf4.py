@@ -86,6 +86,50 @@ class TestMDF4(unittest.TestCase):
                         else:
                             np.testing.assert_array_equal(signal.invalidation_bits, invalid, strict=True)
 
+    def test_large_group_options(self) -> None:
+        timestamps = np.arange(10, dtype=np.float64)
+        invalid = timestamps % 3 == 0
+        signals = [
+            Signal(np.arange(10, dtype=np.int16), timestamps, name="sig", invalidation_bits=invalid),
+            Signal(np.arange(10, dtype=np.uint8) % 2, timestamps, name="bit", bit_count=1),
+        ]
+        with MDF(version="4.10") as mdf:
+            mdf.append(signals, common_timebase=True)
+            path = mdf.save(Path(self.tempdir.name) / "large_group_options.mf4", overwrite=True)
+
+        options: list[dict[str, Any]] = [
+            {},
+            {"samples_only": True},
+            {"samples_only": True, "record_offset": 2, "record_count": 5},
+            {"record_offset": 2, "record_count": 5},
+            {"record_offset": 2, "record_count": 5, "ignore_invalidation_bits": True},
+            {"raster": 2.0},
+        ]
+        for flag in (False, True):
+            with MDF(path, ignore_invalidation_bits=flag) as mdf:  # type: ignore[call-arg]
+                mdf.configure(single_bit_uint_as_bool=flag)
+                for name in ("sig", "bit"):
+                    for kwargs in options:
+                        with self.subTest(name=name, options=flag, get=kwargs):
+                            expected = mdf.get(name, **kwargs)
+                            # the reader for groups of 200 MiB and more
+                            with patch("asammdf.blocks.mdf_v4.validate_blocks", return_value=True):
+                                actual = mdf.get(name, **kwargs)
+                            if isinstance(expected, Signal):
+                                expected = expected.samples, expected.timestamps, expected.invalidation_bits
+                                actual = actual.samples, actual.timestamps, actual.invalidation_bits
+                            for value, reference in zip(actual, expected, strict=True):
+                                if reference is None:
+                                    self.assertIsNone(value)
+                                else:
+                                    np.testing.assert_array_equal(value, reference, strict=True)
+                expected = mdf.select(["sig", "bit"])
+                with patch("asammdf.mdf.validate_blocks", return_value=True):
+                    actual = mdf.select(["sig", "bit"])
+                for signal, reference in zip(actual, expected, strict=True):
+                    np.testing.assert_array_equal(signal.samples, reference.samples, strict=True)
+                    self.assertEqual(signal.invalidation_bits is None, reference.invalidation_bits is None)
+
     def test_all_values_invalid_flag(self) -> None:
         timestamps = np.arange(5, dtype=np.float64)
         samples = np.arange(5, dtype=np.int16)
