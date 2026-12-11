@@ -900,6 +900,15 @@ class Signal:  # noqa: PLW1641
             New interpolated `Signal`.
         """
 
+        return self._interp(new_timestamps, integer_interpolation_mode, float_interpolation_mode)
+
+    def _interp(
+        self,
+        new_timestamps: NDArray[Any] | list[float],
+        integer_interpolation_mode: IntInterpolationModeType | IntegerInterpolation,
+        float_interpolation_mode: FloatInterpolationModeType | FloatInterpolation,
+        index_cache: dict[int, tuple[NDArray[Any], NDArray[np.intp]]] | None = None,
+    ) -> "Signal":
         integer_interpolation_mode = IntegerInterpolation(integer_interpolation_mode)
         float_interpolation_mode = FloatInterpolation(float_interpolation_mode)
 
@@ -920,6 +929,20 @@ class Signal:  # noqa: PLW1641
             signal = self
             invalidation_bits: NDArray[np.bool] | None = signal.invalidation_bits
 
+            def previous_index() -> NDArray[np.intp]:
+                # the signals of a group share one timestamps array, the cache keeps it alive so its id stays unique
+                cached = index_cache.get(id(signal.timestamps)) if index_cache is not None else None
+                if cached is not None:
+                    return cached[1]
+                idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
+                idx -= 1
+                idx[idx < 0] = 0
+                if index_cache is not None:
+                    # one entry is enough, signals with their own timestamps would otherwise each keep an index
+                    index_cache.clear()
+                    index_cache[id(signal.timestamps)] = (signal.timestamps, idx)
+                return idx
+
             if not len(signal.samples):
                 return Signal(
                     self.samples[:0].copy(),
@@ -929,9 +952,7 @@ class Signal:  # noqa: PLW1641
                 )
 
             if len(signal.samples.shape) > 1:
-                idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                idx -= 1
-                idx[idx < 0] = 0
+                idx = previous_index()
                 s = signal.samples[idx]
                 if invalidation_bits is not None:
                     invalidation_bits = invalidation_bits[idx]
@@ -940,9 +961,7 @@ class Signal:  # noqa: PLW1641
 
                 if kind == "f":
                     if float_interpolation_mode == FloatInterpolation.REPEAT_PREVIOUS_SAMPLE:
-                        idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                        idx -= 1
-                        idx[idx < 0] = 0
+                        idx = previous_index()
                         s = signal.samples[idx]
 
                         if invalidation_bits is not None:
@@ -952,9 +971,7 @@ class Signal:  # noqa: PLW1641
                         s = np.interp(new_timestamps, signal.timestamps, signal.samples)
 
                         if invalidation_bits is not None:
-                            idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                            idx -= 1
-                            idx[idx < 0] = 0
+                            idx = previous_index()
                             invalidation_bits = invalidation_bits[idx]
 
                 elif kind in "ui":
@@ -971,15 +988,11 @@ class Signal:  # noqa: PLW1641
                         s = np.interp(new_timestamps, signal.timestamps, signal.samples).astype(signal.samples.dtype)
 
                         if invalidation_bits is not None:
-                            idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                            idx -= 1
-                            idx[idx < 0] = 0
+                            idx = previous_index()
                             invalidation_bits = invalidation_bits[idx]
 
                     elif integer_interpolation_mode == IntegerInterpolation.REPEAT_PREVIOUS_SAMPLE:
-                        idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                        idx -= 1
-                        idx[idx < 0] = 0
+                        idx = previous_index()
 
                         s = signal.samples[idx]
 
@@ -987,9 +1000,7 @@ class Signal:  # noqa: PLW1641
                             invalidation_bits = invalidation_bits[idx]
 
                 else:
-                    idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                    idx -= 1
-                    idx[idx < 0] = 0
+                    idx = previous_index()
                     s = signal.samples[idx]
 
                     if invalidation_bits is not None:
