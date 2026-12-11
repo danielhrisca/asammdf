@@ -1853,6 +1853,14 @@ def load_can_database(
     path = Path(path)
     import_type = path.suffix.lstrip(".").lower()
 
+    if contents is not None and import_type == "ldf":
+        # canmatrix reads .ldf files only by file name, so the contents are loaded
+        # from a temporary file instead of opening the given path
+        with TemporaryDirectory() as folder:
+            temporary_path = Path(folder) / "database.ldf"
+            temporary_path.write_bytes(contents.encode() if isinstance(contents, str) else contents)
+            return load_can_database(temporary_path, **kwargs)
+
     try:
         if contents is None:
             dbs = canmatrix.formats.loadp(str(path), import_type=import_type, key="db", **kwargs)

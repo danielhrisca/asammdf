@@ -22,6 +22,7 @@ from asammdf.blocks import v4_blocks as v4b
 from asammdf.blocks import v4_constants as v4c
 from asammdf.blocks.conversion_utils import from_dict
 from asammdf.blocks.mdf_v4 import MDF4
+from asammdf.blocks.source_utils import Source
 from asammdf.blocks.utils import get_fmt_v4, MdfException
 from asammdf.blocks.v4_blocks import EventBlock, TextBlock
 from asammdf.signal import InvalidationArray
@@ -1397,6 +1398,44 @@ class TestMDF4(unittest.TestCase):
             self.assertEqual(filename, Path(original_file_name))
 
         mdf.close()
+
+    @unittest.skipIf(importlib.util.find_spec("ldfparser") is None, "ldfparser is not installed")
+    def test_lin_database_attachment(self) -> None:
+        folder = Path(self.tempdir.name)
+
+        def ldf(signal: str) -> bytes:
+            return (
+                'LIN_description_file;\nLIN_protocol_version = "1.3";\nLIN_language_version = "1.3";\n'
+                "LIN_speed = 19.2 kbps;\nNodes {\n  Master: Commander, 5 ms, 0.1 ms;\n  Slaves: Responder;\n}\n"
+                f"Signals {{\n  {signal}: 8, 0, Responder, Commander;\n}}\n"
+                f"Frames {{\n  Status: 0x10, Responder, 1 {{\n    {signal}, 0;\n  }}\n}}\n"
+            ).encode()
+
+        (folder / "other.ldf").write_bytes(ldf("Other"))
+
+        dtype = np.dtype([("LIN_Frame.BusChannel", "u1"), ("LIN_Frame.ID", "u1"), ("LIN_Frame.DataBytes", "u1", (1,))])
+        rec = np.zeros(3, dtype=dtype)
+        rec["LIN_Frame.ID"] = 0x10
+        rec["LIN_Frame.DataBytes"][:, 0] = [1, 2, 3]
+        source = Source(name="LIN", path="LIN", comment="", source_type=v4c.SOURCE_BUS, bus_type=v4c.BUS_TYPE_LIN)
+
+        # an embedded .ldf is loaded from its data, not from a file of that name
+        for name in ("embedded.ldf", str(folder / "other.ldf")):
+            with self.subTest(name=name):
+                data = ldf("Embedded")
+                with MDF() as mdf:
+                    signal = Signal(
+                        rec, np.arange(3, dtype="f8"), name="LIN_Frame", attachment=(data, Path(name), None)
+                    )
+                    index = mdf.append(signal, acq_source=source)
+                    # attach keeps only the bare name, a file can hold any name
+                    mdf.attachments[0].file_name = name
+                    mdf.groups[index].channel_group.flags = v4c.FLAG_CG_BUS_EVENT
+                    outfile = mdf.save(folder / "lin.mf4", overwrite=True)
+
+                with MDF(outfile) as mdf:
+                    self.assertIn("Embedded", mdf.channels_db)
+                    self.assertNotIn("Other", mdf.channels_db)
 
     def test_text_to_text_conversion_with_nil_links(self) -> None:
         # In a text to text conversion (CC type 10) a NIL output or default link

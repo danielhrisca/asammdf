@@ -10307,7 +10307,10 @@ class MDF4(MDF_Common[Group]):
                             message = f'Attachment "{at_name}" not found'
                             logger.warning(message)
                         else:
-                            contents = None if at_name.suffix.lower() == ".ldf" else attachment
+                            # extract_attachment decodes external text attachments as UTF-8,
+                            # so read an external .ldf from disk
+                            embedded = self.attachments[attachment_addr].flags & v4c.FLAG_AT_EMBEDDED
+                            contents = None if at_name.suffix.lower() == ".ldf" and not embedded else attachment
                             dbc = load_can_database(at_name, contents=contents)
                             if dbc:
                                 self._dbc_cache[attachment_addr] = dbc
