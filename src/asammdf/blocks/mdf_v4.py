@@ -380,7 +380,7 @@ class MDF4(MDF_Common[Group]):
                             tmpdir = Path(self.temporary_folder)
                         self.name = tmpdir / f"{os.urandom(6).hex()}_{Path(name).name}"
                         shutil.copy(name, self.name)
-                        self._mapped_file = open(self.name, "rb+")
+                        self._mapped_file = open(self.name.absolute(), "rb+")
                         self._file = mmap.mmap(
                             self._mapped_file.fileno(), 0, access=(mmap.ACCESS_READ | mmap.ACCESS_WRITE)
                         )
@@ -395,7 +395,8 @@ class MDF4(MDF_Common[Group]):
                             self._read(self._file, mapped=False, progress=progress)
                         else:
                             self.name = Path(name)
-                            self._mapped_file = open(self.name, "rb")
+                            # absolute, the native reader opens the file again by this name
+                            self._mapped_file = open(self.name.absolute(), "rb")
                             self._file = mmap.mmap(self._mapped_file.fileno(), 0, access=mmap.ACCESS_READ)
                             self._from_filelike = False
                             self._read(self._file, mapped=True, progress=progress)
@@ -4716,9 +4717,17 @@ class MDF4(MDF_Common[Group]):
                 record_size = grp.record_size()
                 cycles_nr = grp.channel_group.cycles_nr
 
+                file_name = ""
+                if grp.data_location == v4c.LOCATION_ORIGINAL_FILE and self._mapped_file is not None:
+                    file_name = self._mapped_file.name
+                elif grp.data_location == v4c.LOCATION_TEMPORARY_FILE:
+                    file_name = self._tempfile.name
+
                 if (
                     data is None
                     and not raster
+                    # the native reader opens the file by name
+                    and os.path.isabs(file_name)
                     and validate_blocks(blocks, record_size)
                     and not self._from_filelike
                     and not channel.signal_data
@@ -4728,10 +4737,9 @@ class MDF4(MDF_Common[Group]):
                         or (master_is_required and master_index is not None and grp.channels[master_index].record_info is not NoRecordInfo)
                     )
                 ):
-                    if grp.data_location == v4c.LOCATION_ORIGINAL_FILE:
-                        file_name = self._mapped_file.name
-                    else:
-                        file_name = self._tempfile.name
+                    if grp.data_location == v4c.LOCATION_TEMPORARY_FILE and sys.platform != "win32":
+                        # the native reader must see buffered writes, the Windows temporary file is unbuffered
+                        self._tempfile.flush()
 
                     # the data blocks can hold fewer records than the channel group cycle count
                     cycles_nr = min(cycles_nr, sum(block.original_size for block in blocks) // record_size)
@@ -4848,6 +4856,9 @@ class MDF4(MDF_Common[Group]):
                             if timestamps is not None:
                                 timestamps = timestamps[valid]
                             invalidation_bits = None
+                    if timestamps is not None:
+                        # float64 like get_master
+                        timestamps = timestamps.astype(float64, copy=False)
                 else:
                     if (
                         data
