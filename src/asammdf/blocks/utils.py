@@ -44,6 +44,7 @@ from . import v4_constants as v4c
 from .blocks_common import UnpackFrom
 from .options import GLOBAL_OPTIONS
 from .types import StrPath
+from .cutils import strip_text
 
 NOT_FOUND = 0xFFFFFFFF
 CHANNEL_GROUP = 0xFFFFFFFFFFFFFFFF
@@ -360,7 +361,8 @@ def get_text_v4(
             handle_incomplete_block(address, file_limit)
             return "" if decode else b""
 
-        text_bytes = stream[address + 24 : end_of_string].split(b"\0", 1)[0].strip(b" \r\t\n")
+        text_bytes2 = strip_text(stream[address + 24 : end_of_string])
+
     else:
         if address + 24 > file_limit:
             handle_incomplete_block(address, file_limit)
@@ -374,7 +376,7 @@ def get_text_v4(
             handle_incomplete_block(address, file_limit)
             return "" if decode else b""
 
-        text_bytes = stream.read(size - 24).split(b"\0", 1)[0].strip(b" \r\t\n")
+        text_bytes = strip_text(stream.read(size - 24))
 
     if not decode:
         return text_bytes
@@ -1061,7 +1063,7 @@ def validate_version_argument(version: str, hint: int = 4) -> v3c.Version2 | v3c
     return valid_version
 
 
-class ChannelsDB(dict[str, tuple[tuple[int, int], ...]]):
+class ChannelsDB(dict[str, list[tuple[int, int]]]):
     def __init__(self) -> None:
         super().__init__()
 
@@ -1078,18 +1080,10 @@ class ChannelsDB(dict[str, tuple[tuple[int, int], ...]]):
         """
         if channel_name:
             if channel_name not in self:
-                self[channel_name] = (entry,)
+                self[channel_name] = [entry,]
             # all names of a channel are added one after the other
             elif self[channel_name][-1] != entry:
-                self[channel_name] += (entry,)
-
-            if "\\" in channel_name:
-                channel_name, _ = channel_name.split("\\", 1)
-
-                if channel_name not in self:
-                    self[channel_name] = (entry,)
-                elif entry not in self[channel_name]:
-                    self[channel_name] += (entry,)
+                self[channel_name].append(entry)
 
 
 class ChannelsStore:

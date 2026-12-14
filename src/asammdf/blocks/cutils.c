@@ -3233,6 +3233,47 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
 }
 
 
+static PyObject *strip_text(PyObject *self, PyObject *args)
+{
+  Py_ssize_t i = 0;
+  Py_ssize_t count, end=-1;
+  PyObject *text, *out;
+  uint8_t *ptr, *text_ptr;
+
+  if (!PyArg_ParseTuple(args, "O", &text))
+  {
+    return NULL;
+  }
+  else
+  {
+
+    if (PyBytes_Check(text)) {
+      count = PyBytes_Size(text);
+      text_ptr = (uint8_t *) PyBytes_AsString(text);
+    }
+    else {
+      count = PyByteArray_Size(text);
+      text_ptr = (uint8_t *) PyByteArray_AsString(text);
+    }
+  
+    for (i = 0, ptr = text_ptr; i < count; i++, ptr++)
+    {
+      if (*ptr <= 32) {
+        if (!*ptr) {
+          break;
+        }
+      }
+      else {
+        end = i;
+      }
+    }
+
+    out = PyBytes_FromStringAndSize((char *) text_ptr, end + 1);
+    return out;
+  }
+}
+
+
 // Our Module's Function Definition struct
 // We require this `NULL` to signal the end of our method
 // definition
@@ -3251,6 +3292,7 @@ static PyMethodDef myMethods[] = {
   {"bytes_dtype_size", bytes_dtype_size, METH_VARARGS, "bytes_dtype_size"},
   {"get_channel_raw_bytes_parallel", get_channel_raw_bytes_parallel, METH_VARARGS, "get_channel_raw_bytes_parallel"},
   {"get_channel_raw_bytes_complete", get_channel_raw_bytes_complete, METH_VARARGS, "get_channel_raw_bytes_complete"},
+  {"strip_text", strip_text, METH_VARARGS, "strip_text"},
   {NULL, NULL, 0, NULL}
 };
 

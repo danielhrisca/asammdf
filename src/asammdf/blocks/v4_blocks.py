@@ -85,6 +85,8 @@ SINGLE_ATTACHMENT_CHANNEL_PARAMS_uf = v4c.SINGLE_ATTACHMENT_CHANNEL_PARAMS_uf
 
 EIGHT_BYTES: Final = bytes(8)
 
+NP_VOID = np.dtype(np.void)
+
 logger = logging.getLogger("asammdf")
 
 __all__ = [
@@ -1338,7 +1340,7 @@ class Channel:
     )
 
     def __init__(self, **kwargs: Unpack[ChannelKwargs]) -> None:
-        self.dtype: np.dtype[Any] | None = kwargs.get("dtype", np.dtype(np.void))
+        self.dtype: np.dtype[Any] | None = kwargs.get("dtype", NP_VOID)
         self.axes = self.conversions = self.units = None
         self.signal_data: list[SignalDataBlockInfo] | None = None
         self.record_info = NoRecordInfo
@@ -2296,7 +2298,7 @@ unit: {self.unit}
     @composition.setter
     def composition(self, value):
         self._composition = value
-        self.dtype = np.dtype(np.void)
+        self.dtype = NP_VOID
     
         if self._composition:
             self.dtype = dtype_with_composition(self)
@@ -2343,7 +2345,7 @@ unit: {self.unit}
                 elif size > 8:
                     bit_offset += 16 - bit_size
 
-            if self.dtype == np.dtype(np.void):
+            if self.dtype == NP_VOID:
                 self.dtype = np.dtype(get_fmt_v4(data_type, size, ch_type))
 
             if (
