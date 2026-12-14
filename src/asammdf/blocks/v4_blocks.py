@@ -51,7 +51,6 @@ from .utils import (
     lookup_keys,
     MdfException,
     NoRecordInfo,
-    RecordInfo,
     replace_metadata,
     SignalDataBlockInfo,
     UINT8_uf,
@@ -2355,7 +2354,7 @@ unit: {self.unit}
             ):
                 self.standard_C_size = False
 
-            self.record_info = RecordInfo(
+            self.record_info = (
                 self.dtype,
                 self.dtype.itemsize,
                 start_offset,

@@ -29,7 +29,6 @@ from .utils import (
     lookup_keys,
     MdfException,
     NoRecordInfo,
-    RecordInfo,
     UINT16_u,
     UINT16_uf,
 )
@@ -905,7 +904,7 @@ comment: {self.comment}
             if not self.dtype:
                 self.dtype = np.dtype(get_fmt_v3(data_type, size, byte_order))
 
-            self.record_info = RecordInfo(
+            self.record_info = (
                 self.dtype,
                 self.dtype.itemsize,
                 byte_offset,

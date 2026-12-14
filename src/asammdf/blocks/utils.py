@@ -1,7 +1,6 @@
 """asammdf utility functions and classes"""
 
 import ast
-from collections import namedtuple
 from collections.abc import Buffer, Callable, Iterator
 from functools import lru_cache
 import importlib
@@ -255,14 +254,14 @@ def get_text_v3(address: int, stream: FileLike | mmap.mmap, mapped: bool = False
         if block_id != b"TX":
             return "" if decode else b""
         (size,) = UINT16_uf(stream, address + 2)
-        text_bytes = stream[address + 4 : address + size].split(b"\0", 1)[0].strip(b" \r\t\n")
+        text_bytes = strip_text(stream[address + 4 : address + size])
     else:
         stream.seek(address)
         block_id = stream.read(2)
         if block_id != b"TX":
             return "" if decode else b""
         size = UINT16_u(stream.read(2))[0] - 4
-        text_bytes = stream.read(size).split(b"\0", 1)[0].strip(b" \r\t\n")
+        text_bytes = strip_text(stream.read(size))
 
     text: bytes | str
 
@@ -2219,8 +2218,7 @@ def astype(arr, dtype):
         return sig
 
 
-RecordInfo = namedtuple('RecordInfo', ['dtype', 'byte_size', 'byte_offset', 'bit_offset'])
-NoRecordInfo = RecordInfo(None, 0, 0, 0)
+NoRecordInfo = (None, 0, 0)
 
 
 def replace_metadata(dtype, name, attribute, value, current_name=""):
