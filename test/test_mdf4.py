@@ -2194,6 +2194,18 @@ class TestMDF4(unittest.TestCase):
                         rows = list(csv.DictReader(csv_file))
                     self.assertEqual([row["CAN_DataFrame.ID"] for row in rows], ["7E0", "nan"])
 
+    def test_columnar_master_writeable(self) -> None:
+        t = np.arange(500, dtype="f8") * 0.01
+        with MDF(version="4.20", columnar_storage=True) as mdf:  # type: ignore[call-arg]
+            mdf.append(Signal(t * 2, t, name="sig"))
+            path = mdf.save(Path(self.tempdir.name) / "columnar_master.mf4", overwrite=True)
+
+        with MDF(path) as mdf:
+            self.assertTrue(mdf.get(group=0, index=0).timestamps.flags.writeable)
+            mdf.configure(read_fragment_size=3000)
+            for sig in mdf.iter_get(group=0, index=0):
+                self.assertTrue(sig.timestamps.flags.writeable)
+
     def test_load_data_ld_separate_invalidation(self) -> None:
         """LD + separate invalidation must not reuse data original_size.
 
