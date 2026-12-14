@@ -361,7 +361,7 @@ def get_text_v4(
             handle_incomplete_block(address, file_limit)
             return "" if decode else b""
 
-        text_bytes2 = strip_text(stream[address + 24 : end_of_string])
+        text_bytes = strip_text(stream[address + 24 : end_of_string])
 
     else:
         if address + 24 > file_limit:
