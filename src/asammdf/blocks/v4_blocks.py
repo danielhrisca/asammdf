@@ -84,7 +84,7 @@ SINGLE_ATTACHMENT_CHANNEL_PARAMS_uf = v4c.SINGLE_ATTACHMENT_CHANNEL_PARAMS_uf
 
 EIGHT_BYTES: Final = bytes(8)
 
-NP_VOID = np.dtype(np.void)
+NP_VOID: Final = np.dtype(np.void)
 
 logger = logging.getLogger("asammdf")
 
