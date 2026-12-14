@@ -1,7 +1,9 @@
 #!/usr/bin/env python
+from typing import Any
 import unittest
 
 import numpy as np
+from numpy.typing import NDArray
 
 from asammdf import Signal
 from asammdf.blocks.conversion_utils import from_dict
@@ -388,6 +390,18 @@ class TestSignal(unittest.TestCase):
         res = s.cut(start=4.1, stop=4.2, include_ends=False)
         self.assertTrue(np.array_equal([], res.samples))
         self.assertTrue(np.array_equal(np.array([], dtype="<f8"), res.timestamps))
+
+    def test_interp_index_cache(self) -> None:
+        timestamps = np.arange(5, dtype="<f8")
+        first = Signal(np.arange(5, dtype="<i4"), timestamps, name="first")
+        second = Signal(np.arange(5, dtype="<i4") * 10, timestamps, name="second")
+        raster_a = np.array([0.5, 2.5])
+        raster_b = np.array([1.5, 3.5])
+        cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] = {}
+        for sig, raster in ((first, raster_a), (second, raster_a), (second, raster_b)):
+            np.testing.assert_array_equal(
+                sig.interp(raster, index_cache=cache).samples, sig.interp(raster).samples, strict=True
+            )
 
     def test_add(self) -> None:
         s = Signal(np.arange(5, dtype="<f4"), np.arange(5, dtype="<f8"), name="S")

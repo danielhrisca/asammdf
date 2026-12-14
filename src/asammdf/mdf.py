@@ -4587,13 +4587,15 @@ class MDF:
             if not channels:
                 continue
 
-            sigs = self.select(channels, raw=True)
+            sigs = self.select(channels, raw=True, copy_master=False)
 
+            index_cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] = {}
             sigs = [
                 sig.interp(
                     raster,
                     integer_interpolation_mode=integer_interpolation_mode,
                     float_interpolation_mode=float_interpolation_mode,
+                    index_cache=index_cache,
                 )
                 for sig in sigs
             ]
@@ -6003,12 +6005,14 @@ class MDF:
 
                         cycles = len(group_master)
 
+                        index_cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] = {}
                         signals = [
                             (
                                 signal.interp(
                                     master,
                                     integer_interpolation_mode=self._mdf._integer_interpolation,
                                     float_interpolation_mode=self._mdf._float_interpolation,
+                                    index_cache=index_cache if len(signal) == cycles else None,
                                 )
                                 if not same_master or len(signal) != cycles
                                 else signal
@@ -6496,12 +6500,14 @@ class MDF:
 
                 cycles = len(group_master)
 
+                index_cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] = {}
                 signals = [
                     (
                         signal.interp(
                             master,
                             integer_interpolation_mode=self._mdf._integer_interpolation,
                             float_interpolation_mode=self._mdf._float_interpolation,
+                            index_cache=index_cache if len(signal) == cycles else None,
                         )
                         if not same_master or len(signal) != cycles
                         else signal
