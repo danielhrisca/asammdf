@@ -788,11 +788,11 @@ class TestMDF4(unittest.TestCase):
             mdf.append(Signal(samples, [0.0, 1.0, 2.0], name="speed", display_names={"speed": "display"}))
             mdf.append(Signal(samples, [0.0, 1.0, 2.0], name="rpm"))
             mdf.append(Signal(samples + 1, [0.0, 1.0, 2.0], name="rpm"))
-            self.assertEqual(mdf.channels_db["speed"], ((0, 1),))
+            self.assertEqual(mdf.channels_db["speed"], [(0, 1),])
             # the reader adds a display name "name\device" before the name itself
             mdf.channels_db.add("speed\\ECU", (0, 1))
             mdf.channels_db.add("speed", (0, 1))
-            self.assertEqual(mdf.channels_db["speed"], ((0, 1),))
+            self.assertEqual(mdf.channels_db["speed"], [(0, 1),])
             self.assertEqual(mdf.get("speed").samples.tolist(), samples.tolist())
             with self.assertRaisesRegex(MdfException, "Multiple occurrences"):
                 mdf.get("rpm")
