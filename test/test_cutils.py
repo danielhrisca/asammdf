@@ -18,7 +18,7 @@ from asammdf.blocks.cutils import (
     get_invalidation_bits_array,
     sort_data_block,
 )
-from asammdf.blocks.utils import DataBlockInfo
+from asammdf.blocks.utils import DataBlockInfo, validate_blocks
 
 
 class TestDataBlockFromArrays(unittest.TestCase):
@@ -128,6 +128,10 @@ class TestGetChannelRawBytes(unittest.TestCase):
         # used to write past the output buffer, run with PYTHONMALLOC=debug to detect it
         self.assertEqual(get_channel_raw_bytes(self.data, 4, 6, 2), b"\x00" * 4)
 
+    def test_record_size_zero(self) -> None:
+        self.assertEqual(get_channel_raw_bytes(self.data, 0, 0, 1), b"")
+        self.assertEqual([bytes(raw) for raw in get_channel_raw_bytes_parallel(self.data, 0, [(0, 1)], 1)], [b""])
+
 
 class TestGetChannelRawBytesComplete(unittest.TestCase):
     data = bytes(range(1, 9))  # two records of 4 bytes
@@ -176,6 +180,13 @@ class TestGetChannelRawBytesComplete(unittest.TestCase):
                 self.invalidation_bits(position)
         with self.assertRaises(OverflowError):
             self.invalidation_bits(2**63)
+
+    def test_outputs_that_do_not_fit(self) -> None:
+        block = DataBlockInfo(address=0, block_type=v4c.DT_BLOCK, original_size=8, compressed_size=8, param=0)
+        # cycles times the byte count wraps around in 64 bit, or the invalidation bytes are larger than the record
+        for signal, cycles, invalidation_bytes in (((0, 8, -1), 2**61, 0), ((0, 1, -1), 2**62, 4), ((0, 1, -1), 2, 5)):
+            with self.subTest(cycles=cycles, invalidation_bytes=invalidation_bytes), self.assertRaises(ValueError):
+                get_channel_raw_bytes_complete([block], [signal], self.file_name, cycles, 4, invalidation_bytes, 0)
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows wait handle limit")
@@ -234,6 +245,36 @@ class TestExtract(unittest.TestCase):
                     with self.subTest(length=length, offsets=offsets, is_byte_array=is_byte_array):
                         self.assertEqual(len(extract(data, is_byte_array, offsets)), 0)
 
+    def test_offset_before_data(self) -> None:
+        # offsets past the data, also those that wrap around to 2**64 - n in the offsets array
+        for offset in (2**63 - 1, 2**64 - 1):
+            offsets = np.array([0, offset], dtype="<u8")
+            self.assertEqual(extract(b"\x01\x00\x00\x00a", False, offsets).tolist(), [b"a"])
 
+
+class TestValidateBlocks(unittest.TestCase):
+    def test_broken_block_sizes(self) -> None:
+        def block(**fields: int) -> DataBlockInfo:
+            info = {
+                "address": 0,
+                "block_type": v4c.DZ_BLOCK_TRANSPOSED,
+                "original_size": 200 * 1024 * 1024,
+                "compressed_size": 100,
+                "param": 4,
+            }
+            return DataBlockInfo(**(info | fields))
+
+        self.assertTrue(validate_blocks([block()], 4, 100))
+        # the native reader would copy past the end of the file, divide by zero or get sizes of -1
+        for fields in (
+            {"compressed_size": 101},
+            {"param": 0},
+            {"original_size": 2**64 - 4},
+            {"block_type": v4c.DT_BLOCK, "compressed_size": -24},
+        ):
+            with self.subTest(**fields):
+                self.assertFalse(validate_blocks([block(**fields)], 4, 100))
+
+                
 if __name__ == "__main__":
     unittest.main()

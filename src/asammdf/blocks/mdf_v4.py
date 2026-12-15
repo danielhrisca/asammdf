@@ -357,6 +357,7 @@ class MDF4(MDF_Common[Group]):
 
         self._units_map = {}
         self._mapped_file = None
+        self.file_limit = 0
         self.supports_virtual_channels = False
 
         super().__init__(kwargs.get("raise_on_multiple_occurrences", GLOBAL_OPTIONS["raise_on_multiple_occurrences"]))
@@ -4743,6 +4744,9 @@ class MDF4(MDF_Common[Group]):
                 record_size = grp.record_size()
                 cycles_nr = grp.channel_group.cycles_nr
 
+                # only groups in the original file are read from it, blocks copied by cut keep their old location
+                file_limit = self.file_limit if grp.data_location == v4c.LOCATION_ORIGINAL_FILE else None
+
                 file_name = ""
                 if grp.data_location == v4c.LOCATION_ORIGINAL_FILE and self._mapped_file is not None:
                     file_name = self._mapped_file.name
@@ -4754,7 +4758,7 @@ class MDF4(MDF_Common[Group]):
                     and not raster
                     # the native reader opens the file by name
                     and os.path.isabs(file_name)
-                    and validate_blocks(blocks, record_size)
+                    and validate_blocks(blocks, record_size, file_limit)
                     and not self._from_filelike
                     and not channel.signal_data
                     and channel.record_info is not NoRecordInfo
@@ -7092,6 +7096,8 @@ class MDF4(MDF_Common[Group]):
                         file_name = self._mapped_file.name
                     elif group.data_location == v4c.LOCATION_TEMPORARY_FILE:
                         file_name = self._tempfile.name
+                    file_limit = self.file_limit if group.data_location == v4c.LOCATION_ORIGINAL_FILE else None
+
                     if one_piece:
                         if data is None:
                             raise RuntimeError("data is None")
@@ -7107,7 +7113,11 @@ class MDF4(MDF_Common[Group]):
 
                         t = frombuffer(buffer, dtype=dtype_)
 
-                    elif full and os.path.isabs(file_name) and validate_blocks(group.data_blocks, record_size):
+                    elif (
+                        full
+                        and os.path.isabs(file_name)
+                        and validate_blocks(group.data_blocks, record_size, file_limit)
+                    ):
                         if group.data_location == v4c.LOCATION_TEMPORARY_FILE:
                             # the native reader opens the file by name and must see buffered writes
                             self._tempfile.flush()

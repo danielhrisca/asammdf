@@ -2170,7 +2170,7 @@ if sys.platform == "win32":
                 return os.write(self.file, line)
 
 
-def validate_blocks(blocks: list[DataBlockInfo], record_size: int) -> bool:
+def validate_blocks(blocks: list[DataBlockInfo], record_size: int, file_limit: int | None) -> bool:
     location = None
     size = 0
     for block in blocks:
@@ -2180,6 +2180,18 @@ def validate_blocks(blocks: list[DataBlockInfo], record_size: int) -> bool:
             return False
 
         if block.original_size % record_size or block.invalidation_block is not None:
+            return False
+
+        # the native reader trusts the block sizes, broken ones are read by the regular path
+        if (
+            not 0 <= block.original_size < 2**63
+            or block.compressed_size < 0
+            or (file_limit is not None and block.address + block.compressed_size > file_limit)
+            or (
+                block.block_type in (v4c.DZ_BLOCK_TRANSPOSED, v4c.DZ_BLOCK_LZ_TRANSPOSED, v4c.DZ_BLOCK_ZSTD_TRANSPOSED)
+                and block.param <= 0
+            )
+        ):
             return False
 
         size += block.original_size

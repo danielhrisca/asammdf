@@ -213,8 +213,11 @@ static PyObject *extract(PyObject *self, PyObject *args)
       for (i = 0; i < list_count; i++)
       {
         offset = (int64_t)PyLong_AsLongLong(PyList_GetItem(offsets_list, i));
-        if ((offset + 4) > max_size)
-          break;
+        // offsets of 2**63 and more give -1 with an OverflowError, the samples end at the first bad offset
+        if ((offset < 0) || (offset > max_size - 4)) {
+          PyErr_Clear();
+           break;
+        }
         size = calc_size(&buf[offset]);
         if ((offset + 4 + size) > max_size)
           break;
@@ -1551,7 +1554,8 @@ static PyObject *get_channel_raw_bytes_parallel(PyObject *self, PyObject *args)
       inptr = PyByteArray_AsString(data_block);
     }
 
-    cycles = size / record_size;
+    // no records without a record size, like get_channel_raw_bytes
+    cycles = record_size ? size / record_size : 0;
 
     is_list = PyList_Check(signals);
     if (is_list) {
@@ -2864,6 +2868,13 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
   }
   else
   {
+    // the invalidation bytes are the last bytes of each record, and their output holds all cycles
+    if (invalidation_bytes < 0 || invalidation_bytes > record_size ||
+        (invalidation_bytes && cycles > PY_SSIZE_T_MAX / invalidation_bytes)) {
+      PyErr_Format(PyExc_ValueError, "%zd invalidation bytes do not fit %zd cycles of %zd byte records",
+                   invalidation_bytes, cycles, record_size);
+      return NULL;
+    }
     ref = PyImport_ImportModule("asammdf");
     InvalidationArray = PyObject_GetAttrString(ref, "InvalidationArray");
     Py_XDECREF(ref);
@@ -2918,6 +2929,11 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
       if (!PyErr_Occurred() && invalidation_bytes && invalidation_bit_position / 8 >= invalidation_bytes) {
         PyErr_Format(PyExc_ValueError, "invalidation bit position %lld is outside the %zd invalidation bytes",
                      (long long) invalidation_bit_position, invalidation_bytes);
+      }
+      // each output holds all cycles of the channel
+      if (!PyErr_Occurred() && byte_count && cycles > PY_SSIZE_T_MAX / byte_count) {
+        PyErr_Format(PyExc_ValueError, "%zd cycles of %lld bytes do not fit in memory",
+                     cycles, (long long) byte_count);
       }
       if (PyErr_Occurred()) {
         for (int j=0; j<i; j++) Py_DECREF(signal_info[j].obj);
