@@ -5852,6 +5852,10 @@ class MDF:
         if channels:
             mdf = self.filter(channels)
 
+            # a raster channel outside of the selection is not in the filtered copy
+            if isinstance(raster, str) and raster not in mdf.channels_db:
+                raster = self._mdf.get(raster, raw=True, ignore_invalidation_bits=True).timestamps
+
             result = mdf.iter_to_dataframe(
                 raster=raster,
                 time_from_zero=time_from_zero,
@@ -6365,6 +6369,10 @@ class MDF:
 
         if channels is not None:
             mdf = self.filter(channels)
+
+            # a raster channel outside of the selection is not in the filtered copy
+            if isinstance(raster, str) and raster not in mdf.channels_db:
+                raster = self._mdf.get(raster).timestamps
 
             result = mdf.to_dataframe(
                 raster=raster,
