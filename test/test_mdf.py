@@ -929,6 +929,39 @@ class TestMDF(unittest.TestCase):
 
         mdf.close()
 
+    def test_to_dataframe_raster_channel_outside_selection(self) -> None:
+        timestamps = np.arange(6, dtype="f8") * 0.5
+        mdf = MDF()
+        invalidation_bits = np.array([0, 1, 0, 0, 1, 0], dtype=bool)
+        for name, delay in (("a", 0.0), ("b", 0.1), ("c", 0.2)):
+            mdf.append(
+                Signal(
+                    samples=np.arange(6, dtype="f8"),
+                    timestamps=timestamps + delay,
+                    name=name,
+                    invalidation_bits=invalidation_bits if name == "b" else None,
+                )
+            )
+
+        expected = mdf.to_dataframe(raster="b")
+        self.assertEqual(len(expected), 4)
+        self.assertTrue(mdf.to_dataframe(channels=["a", "c"], raster="b").equals(expected[["a", "c"]]))
+
+        expected_chunk = next(mdf.iter_to_dataframe(raster="b"))
+        self.assertEqual(len(expected_chunk), 6)
+        chunks = list(mdf.iter_to_dataframe(channels=["a", "c"], raster="b"))
+        self.assertEqual(len(chunks), 1)
+        self.assertTrue(chunks[0].equals(expected_chunk[["a", "c"]]))
+
+        self.assertTrue(mdf.get_group(0, raster="b").equals(expected[["a"]]))
+
+        # a channel name in two groups is looked up in the selection first
+        mdf.append(Signal(samples=np.arange(6, dtype="f8"), timestamps=timestamps * 2 + 0.3, name="b"))
+        df = mdf.get_group(1, raster="b")
+        self.assertTrue(np.allclose(df.index, timestamps[~invalidation_bits]))
+
+        mdf.close()
+
     def test_to_dataframe_index_without_inplace(self) -> None:
         mdf = MDF()
         mdf.append(Signal(samples=np.arange(10, dtype="f8"), timestamps=np.arange(10, 20, dtype="f8"), name="Signal"))
