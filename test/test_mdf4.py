@@ -1650,6 +1650,123 @@ class TestMDF4(unittest.TestCase):
                 np.testing.assert_array_equal(samples["low"], [1, 3, 5])
                 np.testing.assert_array_equal(samples["high"], [2, 4, 6])
 
+    def test_structure_bit_field_members_from_dtype_metadata(self) -> None:
+        """
+        Test Scope:
+            Bit-field members of structure channels, declared with numpy dtype metadata.
+        Preconditions:
+            - A structure "S" with a 32-bit member "S.ID", a 1-bit member "S.IDE" on bit 31 of "S.ID",
+              and a 4-bit unsigned member "S.LO" and a 4-bit signed member "S.HI" sharing one byte.
+            - A structure "W" whose only bit field is an 8-bit member "W.A" in a 16-bit field.
+            - A scalar signal "P" whose dtype carries the same metadata as "S.IDE".
+        Events:
+            Append the three signals to an MDF 4.10 object, save it and open it again.
+        Evaluate:
+            - Each member, read alone and as a field of its structure, has its bit-field value after
+              append and after reloading.
+            - "P" keeps its full values.
+            - After reloading, the member channels of "S" have the numpy field byte offsets and the
+              metadata bit offsets and bit counts.
+        """
+        ide = np.dtype("u1", metadata={"bit_offset": 7, "bit_count": 1})
+        dtype = np.dtype(
+            {
+                "names": ["S.ID", "S.IDE", "S.LO", "S.HI"],
+                "formats": [
+                    "<u4",
+                    ide,
+                    np.dtype("u1", metadata={"bit_count": 4}),
+                    np.dtype("i1", metadata={"bit_offset": 4}),
+                ],
+                "offsets": [0, 3, 4, 4],
+                "itemsize": 5,
+            }
+        )
+        ids = [0x123, 0x80000456, 0x7FF, 0x9ABCDEF0]
+        lo = [1, 15, 0, 7]
+        hi = [-8, 7, -1, 0]
+        s_samples = np.zeros(4, dtype=dtype)
+        s_samples["S.ID"] = ids
+        s_samples["S.LO"] = np.array(lo, dtype="u1") | (np.array(hi, dtype="i1").view("u1") << 4)
+        w_samples = np.zeros(4, dtype=[("W.A", np.dtype("<u2", metadata={"bit_count": 8})), ("W.B", "u1")])
+        w_samples["W.A"] = [0x1234, 0xABCD, 0x00FF, 0xFF00]
+        p_samples = np.array([0, 0x80, 0x81, 1], dtype=ide)
+        expected = {
+            "S.ID": ids,
+            "S.IDE": [value >> 31 for value in ids],
+            "S.LO": lo,
+            "S.HI": hi,
+            "W.A": [0x34, 0xCD, 0xFF, 0x00],
+        }
+        t = np.arange(4, dtype="<f8")
+
+        mdf = MDF(version="4.10")
+        mdf.append([Signal(s_samples, t, name="S"), Signal(w_samples, t, name="W"), Signal(p_samples, t, name="P")])
+        structures = {"S": mdf.get("S").samples, "W": mdf.get("W").samples}
+        for name, values in expected.items():
+            self.assertEqual(mdf.get(name).samples.tolist(), values)
+            self.assertEqual(structures[name[0]][name].tolist(), values)
+        self.assertEqual(mdf.get("P").samples.tolist(), [0, 0x80, 0x81, 1])
+
+        outfile = mdf.save(Path(TestMDF4.tempdir.name) / "bit_fields_from_metadata.mf4", overwrite=True)
+        mdf.close()
+
+        with MDF(outfile) as reloaded:
+            structures = {"S": reloaded.get("S").samples, "W": reloaded.get("W").samples}
+            for name, values in expected.items():
+                self.assertEqual(reloaded.get(name).samples.tolist(), values)
+                self.assertEqual(structures[name[0]][name].tolist(), values)
+
+            group_index, channel_index = reloaded.whereis("S")[0]
+            structure = reloaded.groups[group_index].channels[channel_index]
+            layout = {
+                member.name: (member.byte_offset - structure.byte_offset, member.bit_offset, member.bit_count)
+                for member in structure.composition
+                if isinstance(member, v4b.Channel)
+            }
+            self.assertEqual(layout, {"S.ID": (0, 0, 32), "S.IDE": (3, 7, 1), "S.LO": (4, 0, 4), "S.HI": (4, 4, 4)})
+
+    def test_structure_invalid_bit_field_metadata(self) -> None:
+        """
+        Test Scope:
+            Rejection of bit-field metadata that a channel block cannot represent.
+        Preconditions:
+            Structured arrays whose second member declares a bit field on a float field, with a bit
+            offset above 7 or not an integer, with zero bits or more bits than the field holds, on a
+            multi-byte big-endian field, on a float member of a nested structure, or on a sub-array
+            member, and a valid channel "ok".
+        Events:
+            Append each structured array to one MDF 4.10 object, then append "ok", save the file and
+            open it again.
+        Evaluate:
+            - Each append of a structured array raises MdfException.
+            - The saved file holds only the time channel and "ok".
+        """
+        invalid = {
+            "float field": np.dtype("<f4", metadata={"bit_count": 3}),
+            "bit offset above 7": np.dtype("<u2", metadata={"bit_offset": 8, "bit_count": 1}),
+            "non-integer bit offset": np.dtype("u1", metadata={"bit_offset": 6.5, "bit_count": 1}),
+            "zero bits": np.dtype("u1", metadata={"bit_count": 0}),
+            "too many bits": np.dtype("u1", metadata={"bit_offset": 6, "bit_count": 3}),
+            "big-endian field": np.dtype(">u2", metadata={"bit_offset": 1, "bit_count": 3}),
+            "nested member": np.dtype([("Y.A", np.dtype("<f4", metadata={"bit_count": 3}))]),
+            "sub-array field": np.dtype((np.dtype("u1", metadata={"bit_count": 3}), (2,))),
+        }
+        t = np.arange(2, dtype="<f8")
+        mdf = MDF(version="4.10")
+        for label, member in invalid.items():
+            with self.subTest(label):
+                samples = np.zeros(2, dtype=[("X.A", "u1"), ("X.B", member)])
+                with self.assertRaises(MdfException):
+                    mdf.append([Signal(samples, t, name="X")])
+
+        mdf.append([Signal(np.arange(2, dtype="u2"), t, name="ok")])
+        outfile = mdf.save(Path(TestMDF4.tempdir.name) / "rejected_bit_fields.mf4", overwrite=True)
+        mdf.close()
+
+        with MDF(outfile) as reloaded:
+            self.assertEqual(set(reloaded.channels_db), {"time", "ok"})
+
     def test_structure_with_24_bit_and_virtual_members(self) -> None:
         # the record bytes of a 24 bit member include the next byte and
         # a virtual member has no bytes, its value is the record index

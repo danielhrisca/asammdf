@@ -2,7 +2,7 @@
 
 import bisect
 from collections import defaultdict, deque
-from collections.abc import Buffer, Callable, Collection, Iterable, Iterator, Sequence
+from collections.abc import Buffer, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from copy import copy, deepcopy
 from datetime import datetime
 from functools import lru_cache
@@ -2275,6 +2275,17 @@ class MDF4(MDF_Common[Group]):
         For channel dependencies type Signals, the `samples` attribute must be
         a np.recarray.
 
+        A Signal whose samples are a numpy structured array is stored as a
+        structure channel. Each field becomes a member channel at the field's
+        byte offset, and the record holds the structure's memory layout,
+        including padding between fields. Fields may overlap. A scalar integer
+        field (little-endian or single-byte) can be declared as a bit field
+        with the dtype metadata keys ``"bit_offset"`` (0 to 7, counted from the
+        least significant bit of the field's first byte; default 0) and
+        ``"bit_count"`` (default: the remaining bits of the field). The keys
+        are ignored for other channels and for structures inside channel
+        arrays.
+
         Parameters
         ----------
         signals : list | Signal | pandas.DataFrame
@@ -2334,6 +2345,10 @@ class MDF4(MDF_Common[Group]):
 
         if not signals:
             return None
+
+        # reject invalid structure members before any block is created
+        for sig in signals:
+            _check_structure_bit_fields(sig.name, sig.samples.dtype)
 
         dg_cntr = len(self.groups)
 
@@ -3246,16 +3261,23 @@ class MDF4(MDF_Common[Group]):
             else:
                 ch_dtype = sig_dtype
 
+            # structure members can be bit fields declared in the dtype metadata (see append)
+            metadata: Mapping[str, Any] = (sig_dtype.metadata or {}) if not primary else {}
+            bit_offset, s_size = _structure_member_bit_layout(name, ch_dtype, metadata, s_size)
+
             cn_kwargs = {
                 "channel_type": channel_type,
                 "sync_type": sync_type,
                 "bit_count": s_size,
                 "byte_offset": offset,
-                "bit_offset": 0,
+                "bit_offset": bit_offset,
                 "data_type": s_type,
                 "flags": flags,
                 "dtype": ch_dtype, 
             }
+            if "bit_offset" in metadata or "bit_count" in metadata:
+                # derive the record dtype from the bit layout, as for channels read from a file
+                del cn_kwargs["dtype"]
 
             if attachment is not None:
                 cn_kwargs["attachment_addr"] = 0
@@ -10691,6 +10713,94 @@ def signal_type(samples, name, flags, supports_virtual_channels):
             sig_type = v4c.SIGNAL_TYPE_ARRAY
 
     return sig_type
+
+
+def _structure_member_bit_layout(
+    name: str, dtype: np.dtype[Any], metadata: Mapping[str, Any], default_bit_count: int
+) -> tuple[int, int]:
+    """Get the bit offset and bit count of a scalar structure member.
+
+    A member can be declared as a bit field with the optional dtype metadata
+    keys ``"bit_offset"`` and ``"bit_count"``. The bit offset (0 to 7) counts
+    from the least significant bit of the member's first byte, and all bits
+    must lie inside the member's field.
+
+    Parameters
+    ----------
+    name : str
+        Member name, used in error messages.
+    dtype : np.dtype
+        Member dtype, including the sub-array shape.
+    metadata : mapping
+        Member dtype metadata.
+    default_bit_count : int
+        Bit count used when the metadata declares no bit field.
+
+    Returns
+    -------
+    bit_offset, bit_count : tuple[int, int]
+        Values for the member's channel block.
+
+    Raises
+    ------
+    MdfException
+        If the bit field is declared for a member that is not a scalar
+        little-endian or single-byte integer, if a metadata value is not an
+        integer, or if the bit field does not fit in the member's field.
+    """
+    if "bit_offset" not in metadata and "bit_count" not in metadata:
+        return 0, default_bit_count
+
+    if dtype.kind not in "ui" or (dtype.byteorder == ">" and dtype.itemsize > 1):
+        raise MdfException(
+            f'structure member "{name}": bit fields require a scalar little-endian or single-byte integer, got {dtype}'
+        )
+
+    for key in ("bit_offset", "bit_count"):
+        value = metadata.get(key, 0)
+        if not isinstance(value, int | np.integer):
+            raise MdfException(f'structure member "{name}": {key} must be an integer, got {value!r}')
+
+    bit_size = dtype.itemsize * 8
+    bit_offset = int(metadata.get("bit_offset", 0))
+    bit_count = int(metadata.get("bit_count", bit_size - bit_offset))
+
+    if not 0 <= bit_offset <= 7 or bit_count < 1 or bit_offset + bit_count > bit_size:
+        raise MdfException(
+            f'structure member "{name}": bit_offset={bit_offset} must be 0 to 7 and '
+            f"bit_offset + bit_count={bit_offset + bit_count} must not exceed the field's {bit_size} bits"
+        )
+
+    return bit_offset, bit_count
+
+
+def _check_structure_bit_fields(name: str, dtype: np.dtype[Any]) -> None:
+    """Check the bit-field metadata of all scalar members of a structure, recursively.
+
+    Parameters
+    ----------
+    name : str
+        Signal or member name.
+    dtype : np.dtype
+        Samples dtype; dtypes of signals that are not structures are ignored.
+
+    Raises
+    ------
+    MdfException
+        If a member declares bit-field metadata that cannot be stored.
+    """
+    names = dtype.names
+    if names is None or name in names or names in (v4c.CANOPEN_TIME_FIELDS, v4c.CANOPEN_DATE_FIELDS):
+        return
+
+    for member in names:
+        member_dtype = dtype[member]
+        if member_dtype.names is None:
+            metadata: Mapping[str, Any] = member_dtype.metadata or member_dtype.base.metadata or {}
+            _structure_member_bit_layout(member, member_dtype, metadata, 0)
+        else:
+            _check_structure_bit_fields(member, member_dtype)
+
 
 def source_bus(source: Source | None) -> TypeIs[Source]:
     return source is not None and source.source_type == v4c.SOURCE_BUS
