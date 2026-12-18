@@ -1335,6 +1335,19 @@ class TestMDF4(unittest.TestCase):
         np.testing.assert_array_equal(selected[99].samples, np.array([99, 100, 101], dtype=np.int32), strict=True)
         np.testing.assert_array_equal(np.asarray(selected[99].invalidation_bits), invalid, strict=True)
 
+    def test_get_after_interrupted_select(self) -> None:
+        # Ctrl+C during select must not leave the time base of that group for later calls
+        t = np.arange(5, dtype="<f8")
+        for version in ("3.30", "4.10"):
+            with self.subTest(version=version), MDF(version=version) as mdf:
+                mdf.append([Signal(t, t, name="a")])
+                mdf.append([Signal(t, t + 100, name="b")])
+                with patch.object(mdf._mdf, "get", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                    mdf.select(["a"])
+
+                np.testing.assert_array_equal(mdf.get_master(1), t + 100, strict=True)
+                np.testing.assert_array_equal(mdf.get("b").timestamps, t + 100, strict=True)
+
     def test_attachment_blocks_with_padded_block_len(self) -> None:
         original_data = [f"attachment {i}".encode() for i in range(3)]
         with MDF() as mdf:
