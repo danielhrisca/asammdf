@@ -885,6 +885,13 @@ def as_non_byte_sized_signed_int(integer_array: NDArray[Any], bit_length: int) -
         truncated_integers = integer_array
     else:
         truncated_integers = integer_array & ((1 << bit_length) - 1)  # Zero out the unwanted bits
+    if truncated_integers.dtype.itemsize == 8 and 0 < bit_length < 64:
+        # Multiplying a uint64 array by np.int8(-1) promotes the result to float64,
+        # which loses the low bits of values beyond 2**53. Sign-extend into int64
+        # with an arithmetic shift instead.
+        shift = 64 - bit_length
+        return (truncated_integers.astype("<i8") << shift) >> shift
+
     return where(
         truncated_integers >> bit_length - 1,  # sign bit as a truth series (True when negative)
         (2**bit_length - truncated_integers) * np.int8(-1),  # when negative, do two's complement

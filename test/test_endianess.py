@@ -414,6 +414,35 @@ class TestEndianess(unittest.TestCase):
 
                     assert np.array_equal(mdf.get("OverlappingIntel").samples, [0x1] * 15)
 
+    def test_signed_integers_in_64_bit_container(self) -> None:
+        t = np.arange(7, dtype="<f8")
+
+        cases = {
+            40: [0, 1, -1, 549755813887, -549755813888, 549755813882, -549755813882],
+            56: [0, 1, -1, 36028797018963967, -36028797018963968, 36028797018963962, -36028797018963962],
+            60: [0, 1, -1, 36028797018963971, -36028797018963961, 576460752303423487, -576460752303423488],
+            63: [0, 1, -1, 4611686018427387901, -4611686018427387901, 4611686018427387903, -4611686018427387904],
+        }
+
+        for version in ("3.30", "4.10"):
+            for bit_count, expected in cases.items():
+                sig = Signal(np.array(expected, dtype="<i8"), t, name="Signed")
+                with MDF(version=version) as mdf_source:
+                    mdf_source.append(sig)
+                    channel = mdf_source.groups[0].channels[-1]
+                    channel.bit_count = bit_count
+                    if version == "4.10":
+                        channel.data_type = v4c.DATA_TYPE_SIGNED_INTEL
+                    else:
+                        channel.data_type = v23c.DATA_TYPE_SIGNED
+
+                    outfile = mdf_source.save(Path(TestEndianess.tempdir.name) / "out", overwrite=True)
+
+                with MDF(outfile) as mdf:
+                    samples = mdf.get("Signed", raw=True).samples
+                    self.assertEqual(samples.dtype.kind, "i")
+                    self.assertEqual(samples.tolist(), expected)
+
 
 if __name__ == "__main__":
     unittest.main()
