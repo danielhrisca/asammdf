@@ -1,9 +1,10 @@
 from abc import ABC
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
+from functools import wraps
 import logging
 from pathlib import Path
-from typing import Any, Generic, Required
+from typing import Any, Concatenate, Generic, Required
 
 import numpy as np
 from numpy.typing import DTypeLike, NDArray
@@ -394,3 +395,17 @@ class LinInfo(_BusInfo):
 class LastCallInfo(TypedDict, total=False):
     CAN: CanInfo
     LIN: LinInfo
+
+
+def drops_temporary_master[M: MDF_Common[Any], **P, T](
+    method: Callable[Concatenate[M, P], Iterator[T]],
+) -> Callable[Concatenate[M, P], Iterator[T]]:
+    # the fragment loop sets a temporary master, an exception or an early close must not leave it behind
+    @wraps(method)
+    def wrapper(self: M, /, *args: P.args, **kwargs: P.kwargs) -> Iterator[T]:
+        try:
+            yield from method(self, *args, **kwargs)
+        finally:
+            self._set_temporary_master(None)
+
+    return wrapper

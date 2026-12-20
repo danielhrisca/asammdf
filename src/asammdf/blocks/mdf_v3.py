@@ -3655,6 +3655,7 @@ class MDF3(MDF_Common[Group]):
 
         return result
 
+    @mdf_common.drops_temporary_master
     def _yield_selected_signals(
         self,
         index: int,
