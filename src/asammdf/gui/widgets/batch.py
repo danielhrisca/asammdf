@@ -335,6 +335,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                 database_files["LIN"].append((widget.database.text(), widget.bus.currentIndex()))
 
         compression = self.extract_bus_compression.currentIndex()
+        columnar_storage = self.extract_bus_columnar_storage.isChecked()
 
         count = self.files_list.count()
 
@@ -348,11 +349,13 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
 
         self._progress.run_thread_with_progress(
             target=self.extract_bus_logging_thread,
-            args=(source_files, database_files, count, compression, version),
+            args=(source_files, database_files, count, compression, version, columnar_storage),
             kwargs={},
         )
 
-    def extract_bus_logging_thread(self, source_files, database_files, count, compression, version, progress, columnar_storage):
+    def extract_bus_logging_thread(
+        self, source_files, database_files, count, compression, version, columnar_storage, progress
+    ):
         progress.signals.setWindowIcon.emit("down")
         progress.signals.setWindowTitle.emit("Extract Bus logging from measurements")
         progress.signals.setLabelText.emit(f'Extracting Bus logging from "{count}" files')

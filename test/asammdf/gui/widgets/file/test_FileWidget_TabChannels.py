@@ -7,6 +7,7 @@ from PySide6 import QtCore, QtTest, QtWidgets
 from asammdf.blocks.utils import load_can_database
 from asammdf.gui.dialogs.channel_group_info import ChannelGroupInfoDialog
 from asammdf.gui.dialogs.channel_info import ChannelInfoDialog
+from asammdf.gui.dialogs.messagebox import MessageBox
 from asammdf.gui.widgets.numeric import Numeric
 from asammdf.gui.widgets.plot import Plot
 from asammdf.gui.widgets.tabular import Tabular
@@ -101,6 +102,39 @@ class TestTabChannels(TestFileWidget):
                     self.assertEqual(new["plot_bg_color"], old["plot_bg_color"])
                 elif isinstance(old, list):
                     self.assertListEqual(old, new)
+
+    def test_load_file_with_metadata_warning(self):
+        """
+        Test Scope:
+            Check that opening a measurement whose metadata names a default display file
+            asks the user first and loads the display file only on confirmation.
+        Preconditions:
+            - Setting "mdf/show_default_dspf_warning" is enabled.
+            - 'MessageBox.question' is mocked.
+        Events:
+            - Open 'FileWidget' with 'test_metadata.mf4' while the question is answered with "No".
+            - Open 'FileWidget' with 'test_metadata.mf4' while the question is answered with "Yes".
+        Evaluate:
+            - The question is asked once per opened file.
+            - "No": no sub-window is opened.
+            - "Yes": the sub-windows of the default display file are opened.
+        """
+        settings = QtCore.QSettings()
+        settings.setValue("mdf/show_default_dspf_warning", True)
+        self.addCleanup(settings.setValue, "mdf/show_default_dspf_warning", False)
+        measurement_file = str(pathlib.Path(self.resource, "test_metadata.mf4"))
+
+        for answer, expected in ((MessageBox.No, []), (MessageBox.Yes, ["Numeric", "Plot", "Tabular"])):
+            with (
+                self.subTest(answer=answer),
+                mock.patch("asammdf.gui.widgets.file.MessageBox.question", return_value=answer) as mo_question,
+            ):
+                if self.widget:
+                    self.destroy(self.widget)
+                self.setUpFileWidget(measurement_file=measurement_file, default=True)
+
+                mo_question.assert_called_once()
+                self.assertListEqual(self.get_sub_windows(), expected)
 
     def test_PushButton_LoadOfflineWindows_DSP(self):
         """

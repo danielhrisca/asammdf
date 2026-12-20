@@ -315,11 +315,11 @@ class TestPushButtons(TestBatchWidget):
                             self.assertAlmostEqual(ch.samples.max(), table[name].max(), places=10)
                         else:
                             self.assertEqual(
-                                str(min(ch.samples)).replace(" ", ""),
+                                min(ch.samples).decode().replace(" ", ""),
                                 str(table[name].min()).replace(" ", ""),
                             )
                             self.assertEqual(
-                                str(max(ch.samples)).replace(" ", ""),
+                                max(ch.samples).decode().replace(" ", ""),
                                 str(table[name].max()).replace(" ", ""),
                             )
 
@@ -405,11 +405,11 @@ class TestPushButtons(TestBatchWidget):
                     self.assertAlmostEqual(ch.samples.max(), column.values.max(), places=10)
                 else:
                     self.assertEqual(
-                        str(min(ch.samples)).replace(" ", ""),
+                        min(ch.samples).decode().replace(" ", ""),
                         str(column.values.min()).replace(" ", ""),
                     )
                     self.assertEqual(
-                        str(max(ch.samples)).replace(" ", ""),
+                        max(ch.samples).decode().replace(" ", ""),
                         str(column.values.max()).replace(" ", ""),
                     )
 
