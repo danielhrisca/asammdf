@@ -846,14 +846,14 @@ def main(text_output: bool, fmt: Literal["rst", "md"]) -> None:
 
     tests: tuple[Callable[[Connection[object, object], Literal["rst", "md"]], None], ...] = (
         open_mdf3,
-        # open_reader3,
-        # open_reader3_nodata,
-        # open_reader3_compression,
+        open_reader3,
+        open_reader3_nodata,
+        open_reader3_compression,
         open_mdf4,
         # open_mdf4_column,
-        # open_reader4,
-        # open_reader4_nodata,
-        # open_reader4_compression,
+        open_reader4,
+        open_reader4_nodata,
+        open_reader4_compression,
     )
 
     if tests and OPEN:
@@ -869,14 +869,15 @@ def main(text_output: bool, fmt: Literal["rst", "md"]) -> None:
 
     tests = (
         save_mdf3,
-        # save_reader3,
-        # save_reader3_nodata,
-        # save_reader3_compression,
+        save_reader3,
+        save_reader3_nodata,
+        save_reader3_compression,
+        save_mdf4,
         save_mdf4,
         # save_mdf4_column,
-        # save_reader4,
-        # save_reader4_nodata,
-        # save_reader4_compression,
+        save_reader4,
+        save_reader4_nodata,
+        save_reader4_compression,
     )
 
     if tests and SAVE:
@@ -892,14 +893,14 @@ def main(text_output: bool, fmt: Literal["rst", "md"]) -> None:
 
     tests = (
         get_all_mdf3,
-        # get_all_reader3,
-        # get_all_reader3_nodata,
-        # get_all_reader3_compression,
+        get_all_reader3,
+        get_all_reader3_nodata,
+        get_all_reader3_compression,
         get_all_mdf4,
         # get_all_mdf4_column,
-        # get_all_reader4,
-        # get_all_reader4_nodata,
-        # get_all_reader4_compression,
+        get_all_reader4,
+        get_all_reader4_nodata,
+        get_all_reader4_compression,
     )
 
     if tests and GET:
@@ -932,13 +933,13 @@ def main(text_output: bool, fmt: Literal["rst", "md"]) -> None:
 
     tests = (
         merge_v3,
-        # merge_reader_v3,
-        # merge_reader_v3_nodata,
-        # merge_reader_v3_compress,
+        merge_reader_v3,
+        merge_reader_v3_nodata,
+        merge_reader_v3_compress,
         merge_v4,
-        # merge_reader_v4,
-        # merge_reader_v4_nodata,
-        # merge_reader_v4_compress,
+        merge_reader_v4,
+        merge_reader_v4_nodata,
+        merge_reader_v4_compress,
     )
 
     if tests and MERGE:
@@ -954,9 +955,9 @@ def main(text_output: bool, fmt: Literal["rst", "md"]) -> None:
 
     tests = (
         filter_asam,
-        # filter_reader4,
-        # filter_reader4_compression,
-        # filter_reader4_nodata,
+        filter_reader4,
+        filter_reader4_compression,
+        filter_reader4_nodata,
     )
 
     if tests and FILTER:
@@ -972,9 +973,9 @@ def main(text_output: bool, fmt: Literal["rst", "md"]) -> None:
 
     tests = (
         cut_asam,
-        # cut_reader4,
-        # cut_reader4_compression,
-        # cut_reader4_nodata,
+        cut_reader4,
+        cut_reader4_compression,
+        cut_reader4_nodata,
     )
 
     if tests and CUT:
