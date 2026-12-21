@@ -9,6 +9,7 @@ import unittest
 import numpy as np
 
 from asammdf.blocks import v4_constants as v4c
+from asammdf.blocks.compression_utils import compress
 from asammdf.blocks.cutils import (
     data_block_from_arrays,
     extract,
@@ -169,6 +170,60 @@ class TestGetChannelRawBytesComplete(unittest.TestCase):
     def test_channel_outside_record(self) -> None:
         # used to read the next record, and past the end of the block buffer for the last one
         self.assertEqual(self.raw_bytes(6, 2), b"\x00" * 4)
+
+    def test_transposed_dz_direct_extraction(self) -> None:
+        # 5 records of 6 bytes (4B payload + 1B flag + 1B invalidation), transposed with cols == record_size
+        raw_records = b"".join(bytes([r * 10 + 1, r * 10 + 2, r * 10 + 3, r * 10 + 4, r * 10 + 5, r & 1]) for r in range(5))
+        transposed = np.frombuffer(raw_records, dtype=np.uint8).reshape((5, 6)).T.tobytes()
+        signals = [(0, 4, -1), (4, 1, 0), (5, 2, -1), (8, 2, -1)]
+        for block_type in (v4c.DZ_BLOCK_TRANSPOSED, v4c.DZ_BLOCK_LZ_TRANSPOSED, v4c.DZ_BLOCK_ZSTD_TRANSPOSED):
+            with self.subTest(block_type=block_type):
+                compressed = compress(transposed, block_type)
+                path = Path(self.tempdir.name) / f"direct_{block_type}.bin"
+                path.write_bytes(compressed)
+                blocks = [
+                    DataBlockInfo(0, block_type, len(raw_records), len(compressed), 6),
+                    DataBlockInfo(0, block_type, len(raw_records), len(compressed), 6, block_limit=18),
+                ]
+                res = get_channel_raw_bytes_complete(blocks, signals, str(path), 8, 6, 1, 0, 1)
+                full = raw_records + raw_records[:18]
+                self.assertEqual(res[0][0], b"".join(full[i * 6 : i * 6 + 4] for i in range(8)))
+                self.assertEqual(res[1][0], b"".join(full[i * 6 + 4 : i * 6 + 5] for i in range(8)))
+                self.assertEqual(res[2][0], b"".join(full[i * 6 + 5 : i * 6 + 6] + b"\x00" for i in range(8)))
+                self.assertEqual(res[3][0], b"\x00" * 16)
+                np.testing.assert_array_equal(res[1][1], np.array([(full[i * 6 + 5] & 1) != 0 for i in range(8)]))
+
+    def test_transposed_dz_trailing_bytes(self) -> None:
+        raw_records = bytes(range(1, 19))  # 3 records of 6 bytes, cols=4 leaves 2 trailing bytes
+        cols = 4
+        lines = len(raw_records) // cols
+        matrix_size = cols * lines
+        transposed = (
+            np.frombuffer(raw_records[:matrix_size], dtype=np.uint8).reshape((lines, cols)).T.tobytes()
+            + raw_records[matrix_size:]
+        )
+        for block_type in (v4c.DZ_BLOCK_TRANSPOSED, v4c.DZ_BLOCK_LZ_TRANSPOSED, v4c.DZ_BLOCK_ZSTD_TRANSPOSED):
+            with self.subTest(block_type=block_type):
+                compressed = compress(transposed, block_type)
+                path = Path(self.tempdir.name) / f"trailing_{block_type}.bin"
+                path.write_bytes(compressed)
+                block = DataBlockInfo(0, block_type, len(raw_records), len(compressed), cols)
+                ((raw, _),) = get_channel_raw_bytes_complete([block], [(0, 6, -1)], str(path), 3, 6, 0, 0, 1)
+                self.assertEqual(raw, raw_records)
+
+    def test_lz4_block_after_cut_frame(self) -> None:
+        # the thread reuses its LZ4 context, a cut frame must not break the next block
+        raw_records = bytes(range(60))
+        transposed = np.frombuffer(raw_records, dtype=np.uint8).reshape((10, 6)).T.tobytes()
+        compressed = compress(transposed, v4c.DZ_BLOCK_LZ_TRANSPOSED)
+        path = Path(self.tempdir.name) / "lz4_cut.bin"
+        path.write_bytes(compressed * 2)
+        blocks = [
+            DataBlockInfo(0, v4c.DZ_BLOCK_LZ_TRANSPOSED, 60, len(compressed) - 4, 6),
+            DataBlockInfo(len(compressed), v4c.DZ_BLOCK_LZ_TRANSPOSED, 60, len(compressed), 6),
+        ]
+        ((raw, _),) = get_channel_raw_bytes_complete(blocks, [(0, 6, -1)], str(path), 20, 6, 0, 0, 1)
+        self.assertEqual(raw[60:], raw_records)
 
     def invalidation_bits(self, position: int) -> Any:
         # the last byte of each record is its invalidation byte, 0x04 and 0x08
