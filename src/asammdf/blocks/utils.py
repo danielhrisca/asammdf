@@ -2,7 +2,7 @@
 
 import ast
 from collections.abc import Buffer, Callable, Iterator
-from functools import lru_cache
+from functools import lru_cache, wraps
 import importlib
 import logging
 import mmap
@@ -2030,6 +2030,7 @@ _Ret = TypeVar("_Ret")
 
 
 def timeit(func: Callable[_Params, _Ret]) -> Callable[_Params, _Ret]:
+    @wraps(func)
     def timed(*args: _Params.args, **kwargs: _Params.kwargs) -> _Ret:
         t1 = perf_counter()
         ret = func(*args, **kwargs)
