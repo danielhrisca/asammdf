@@ -443,6 +443,25 @@ MF4 demo file generator
     )
     sigs.append(sig)
 
+    # structure with a bit-field member: the members are placed at the
+    # field offsets, and the 1-bit member overlays bit 31 of the 32-bit member
+    types = np.dtype({
+        'names': ['bitfield_struct.ID', 'bitfield_struct.IDE'],
+        'formats': ['<u4', np.dtype('u1', metadata={'bit_offset': 7, 'bit_count': 1})],
+        'offsets': [0, 3],
+        'itemsize': 4,
+    })
+    samples = np.zeros(cycles, dtype=types)
+    samples['bitfield_struct.ID'] = np.arange(cycles, dtype=np.uint32) | 0x80000000
+
+    sig = Signal(
+        samples,
+        t,
+        name='Channel_structure_with_bit_field',
+        comment='Structure channel with a bit-field member',
+    )
+    sigs.append(sig)
+
 
     # nested structures
     l4_arr = [
