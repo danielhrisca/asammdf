@@ -204,6 +204,10 @@ def conversion_transfer(
 
                         conversion = new_conversion
 
+                    case _:
+                        # MDF 3 has no text to value, text to text or bitfield conversion, the raw values are kept
+                        conversion = v3b.ChannelConversion(unit=unit, conversion_type=v3c.CONVERSION_TYPE_NONE)
+
     else:
         if not conversion or isinstance(conversion, v4b.ChannelConversion):
             if copy:

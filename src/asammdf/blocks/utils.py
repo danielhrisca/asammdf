@@ -1,8 +1,8 @@
 """asammdf utility functions and classes"""
 
-from collections import namedtuple, ChainMap
+import ast
 from collections.abc import Buffer, Callable, Iterator
-from functools import lru_cache
+from functools import lru_cache, wraps
 import importlib
 import logging
 import mmap
@@ -43,9 +43,10 @@ from . import v4_constants as v4c
 from .blocks_common import UnpackFrom
 from .options import GLOBAL_OPTIONS
 from .types import StrPath
-
+from .cutils import strip_text
 
 NOT_FOUND = 0xFFFFFFFF
+CHANNEL_GROUP = 0xFFFFFFFFFFFFFFFF
 
 
 class Terminated(Exception):
@@ -253,14 +254,14 @@ def get_text_v3(address: int, stream: FileLike | mmap.mmap, mapped: bool = False
         if block_id != b"TX":
             return "" if decode else b""
         (size,) = UINT16_uf(stream, address + 2)
-        text_bytes = stream[address + 4 : address + size].split(b"\0", 1)[0].strip(b" \r\t\n")
+        text_bytes = strip_text(stream[address + 4 : address + size])
     else:
         stream.seek(address)
         block_id = stream.read(2)
         if block_id != b"TX":
             return "" if decode else b""
         size = UINT16_u(stream.read(2))[0] - 4
-        text_bytes = stream.read(size).split(b"\0", 1)[0].strip(b" \r\t\n")
+        text_bytes = strip_text(stream.read(size))
 
     text: bytes | str
 
@@ -359,7 +360,8 @@ def get_text_v4(
             handle_incomplete_block(address, file_limit)
             return "" if decode else b""
 
-        text_bytes = stream[address + 24 : end_of_string].split(b"\0", 1)[0].strip(b" \r\t\n")
+        text_bytes = strip_text(stream[address + 24 : end_of_string])
+
     else:
         if address + 24 > file_limit:
             handle_incomplete_block(address, file_limit)
@@ -373,7 +375,7 @@ def get_text_v4(
             handle_incomplete_block(address, file_limit)
             return "" if decode else b""
 
-        text_bytes = stream.read(size - 24).split(b"\0", 1)[0].strip(b" \r\t\n")
+        text_bytes = strip_text(stream.read(size - 24))
 
     if not decode:
         return text_bytes
@@ -597,10 +599,10 @@ def get_fmt_v4(data_type: int, size: int, channel_type: int = v4c.CHANNEL_TYPE_V
             v4c.DATA_TYPE_MIME_STREAM,
             v4c.DATA_TYPE_MIME_SAMPLE,
         ):
-            if channel_type == v4c.CHANNEL_TYPE_VALUE:
-                fmt = f"({size},)u1"
-            else:
+            if channel_type == v4c.CHANNEL_TYPE_VLSD:
                 fmt = f"<u{size}"
+            else:
+                fmt = f"({size},)u1"
 
         elif data_type in v4c.STRING_TYPES:
             if channel_type == v4c.CHANNEL_TYPE_VALUE:
@@ -808,11 +810,14 @@ def fmt_to_datatype_v4(fmt: np.dtype[Any], shape: tuple[int, ...], array: bool =
     size = fmt.itemsize * 8
     kind = fmt.kind
 
-    if not array and len(shape) > 1 and size == 8 and kind == "u":
+    if array and kind == 'V':
+        # array of structs
+        data_type =  v4c.DATA_TYPE_BYTEARRAY
+
+    elif not array and len(shape) > 1 and size == 8 and kind == "u":
         data_type = v4c.DATA_TYPE_BYTEARRAY
         for dim in shape[1:]:
             size *= dim
-
     else:
         match kind:
             case "u":
@@ -830,8 +835,15 @@ def fmt_to_datatype_v4(fmt: np.dtype[Any], shape: tuple[int, ...], array: bool =
                     data_type = v4c.DATA_TYPE_REAL_INTEL
                 else:
                     data_type = v4c.DATA_TYPE_REAL_MOTOROLA
-            case "S" | "V":
+            case "S":
                 data_type = v4c.DATA_TYPE_STRING_LATIN_1
+            case "V":
+                if size == 6:
+                    data_type = v4c.DATA_TYPE_CANOPEN_TIME
+                elif size == 7:
+                    data_type = v4c.DATA_TYPE_CANOPEN_DATE
+                else:
+                    data_type = v4c.DATA_TYPE_BYTEARRAY
             case "b":
                 data_type = v4c.DATA_TYPE_UNSIGNED_INTEL
                 size = 1
@@ -873,6 +885,13 @@ def as_non_byte_sized_signed_int(integer_array: NDArray[Any], bit_length: int) -
         truncated_integers = integer_array
     else:
         truncated_integers = integer_array & ((1 << bit_length) - 1)  # Zero out the unwanted bits
+    if truncated_integers.dtype.itemsize == 8 and 0 < bit_length < 64:
+        # Multiplying a uint64 array by np.int8(-1) promotes the result to float64,
+        # which loses the low bits of values beyond 2**53. Sign-extend into int64
+        # with an arithmetic shift instead.
+        shift = 64 - bit_length
+        return (truncated_integers.astype("<i8") << shift) >> shift
+
     return where(
         truncated_integers >> bit_length - 1,  # sign bit as a truth series (True when negative)
         (2**bit_length - truncated_integers) * np.int8(-1),  # when negative, do two's complement
@@ -1050,7 +1069,7 @@ def validate_version_argument(version: str, hint: int = 4) -> v3c.Version2 | v3c
     return valid_version
 
 
-class ChannelsDB(dict[str, tuple[tuple[int, int], ...]]):
+class ChannelsDB(dict[str, list[tuple[int, int]]]):
     def __init__(self) -> None:
         super().__init__()
 
@@ -1067,18 +1086,10 @@ class ChannelsDB(dict[str, tuple[tuple[int, int], ...]]):
         """
         if channel_name:
             if channel_name not in self:
-                self[channel_name] = (entry,)
+                self[channel_name] = [entry,]
             # all names of a channel are added one after the other
             elif self[channel_name][-1] != entry:
-                self[channel_name] += (entry,)
-
-            if "\\" in channel_name:
-                channel_name, _ = channel_name.split("\\", 1)
-
-                if channel_name not in self:
-                    self[channel_name] = (entry,)
-                elif entry not in self[channel_name]:
-                    self[channel_name] += (entry,)
+                self[channel_name].append(entry)
 
 
 class ChannelsStore:
@@ -1105,6 +1116,9 @@ class ChannelsStore:
     def all(self):
         for channel, primary in self._channels.values():
             yield channel 
+
+    def all_channels(self):
+        return list(self._channels)
 
     def clear(self):
         self._channels.clear()
@@ -1537,9 +1551,9 @@ class DataBlockInfo:
         self,
         address: int,
         block_type: int,
-        original_size: int | None,
-        compressed_size: int | None,
-        param: int | None,
+        original_size: int,
+        compressed_size: int,
+        param: int,
         invalidation_block: Optional["InvalidationBlockInfo"] = None,
         block_limit: int | None = None,
         first_timestamp: bytes | None = None,
@@ -1548,8 +1562,8 @@ class DataBlockInfo:
     ) -> None:
         self.address = address
         self.block_type = block_type
-        self.original_size = original_size
-        self.compressed_size = compressed_size
+        self.original_size = original_size or 0
+        self.compressed_size = compressed_size or 0
         self.param = param or 0
         self.invalidation_block = invalidation_block
         self.block_limit = block_limit
@@ -1603,9 +1617,9 @@ class InvalidationBlockInfo(DataBlockInfo):
         self,
         address: int,
         block_type: int,
-        original_size: int | None,
-        compressed_size: int | None,
-        param: int | None,
+        original_size: int,
+        compressed_size: int,
+        param: int,
         all_valid: bool = False,
         block_limit: int | None = None,
     ) -> None:
@@ -1716,6 +1730,44 @@ def lookup_keys(keys: list[Any]) -> NDArray[Any]:
     return np.array(keys)
 
 
+# the functions numexpr knows, plus the short names of the inverse functions, ln and pow, which sympy maps to NumPy
+FORMULA_FUNCTIONS: Final = frozenset(
+    "abs arccos arccosh arcsin arcsinh arctan arctan2 arctanh ceil complex conj contains copy copysign cos cosh exp "
+    "expm1 floor fmod hypot imag isfinite isinf isnan log log10 log1p log2 max maximum min minimum nextafter ones_like "
+    "prod real round sign signbit sin sinh sqrt sum tan tanh trunc where "
+    "acos acosh asin asinh atan atan2 atanh ln pow".split()
+)
+
+
+def is_plain_formula(formula: str, variable: str) -> bool:
+    """Check that a conversion formula holds only numbers, the variable, ``INF``, ``NaN``,
+    operators and calls of ``FORMULA_FUNCTIONS``.
+
+    ``sympy.lambdify`` runs the text it gets as Python code, so formula text read from a file
+    must pass this check first.
+    """
+    try:
+        # sympify removes line breaks before parsing, so check the same text
+        tree = ast.parse(formula.replace("\n", "").strip(), mode="eval")
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    names = FORMULA_FUNCTIONS | {variable, "INF", "NaN"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            if node.id not in names:
+                return False
+        elif isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name) or node.func.id not in FORMULA_FUNCTIONS or node.keywords:
+                return False
+        elif isinstance(node, ast.Constant):
+            if not isinstance(node.value, (int, float, complex)):
+                return False
+        # operator nodes and the Load context are not ast.expr and need no check
+        elif isinstance(node, ast.expr) and not isinstance(node, (ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare)):
+            return False
+    return True
+
+
 def _csv_int2bin(val: int) -> str:
     """Format CAN id as bin.
 
@@ -1807,6 +1859,14 @@ def load_can_database(
     """
     path = Path(path)
     import_type = path.suffix.lstrip(".").lower()
+
+    if contents is not None and import_type == "ldf":
+        # canmatrix reads .ldf files only by file name, so the contents are loaded
+        # from a temporary file instead of opening the given path
+        with TemporaryDirectory() as folder:
+            temporary_path = Path(folder) / "database.ldf"
+            temporary_path.write_bytes(contents.encode() if isinstance(contents, str) else contents)
+            return load_can_database(temporary_path, **kwargs)
 
     try:
         if contents is None:
@@ -1970,6 +2030,7 @@ _Ret = TypeVar("_Ret")
 
 
 def timeit(func: Callable[_Params, _Ret]) -> Callable[_Params, _Ret]:
+    @wraps(func)
     def timed(*args: _Params.args, **kwargs: _Params.kwargs) -> _Ret:
         t1 = perf_counter()
         ret = func(*args, **kwargs)
@@ -2125,7 +2186,7 @@ if sys.platform == "win32":
                 return os.write(self.file, line)
 
 
-def validate_blocks(blocks: list[DataBlockInfo], record_size: int) -> bool:
+def validate_blocks(blocks: list[DataBlockInfo], record_size: int, file_limit: int | None) -> bool:
     location = None
     size = 0
     for block in blocks:
@@ -2135,6 +2196,18 @@ def validate_blocks(blocks: list[DataBlockInfo], record_size: int) -> bool:
             return False
 
         if block.original_size % record_size or block.invalidation_block is not None:
+            return False
+
+        # the native reader trusts the block sizes, broken ones are read by the regular path
+        if (
+            not 0 <= block.original_size < 2**63
+            or block.compressed_size < 0
+            or (file_limit is not None and block.address + block.compressed_size > file_limit)
+            or (
+                block.block_type in (v4c.DZ_BLOCK_TRANSPOSED, v4c.DZ_BLOCK_LZ_TRANSPOSED, v4c.DZ_BLOCK_ZSTD_TRANSPOSED)
+                and block.param <= 0
+            )
+        ):
             return False
 
         size += block.original_size
@@ -2173,8 +2246,7 @@ def astype(arr, dtype):
         return sig
 
 
-RecordInfo = namedtuple('RecordInfo', ['dtype', 'byte_size', 'byte_offset', 'bit_offset'])
-NoRecordInfo = RecordInfo(None, 0, 0, 0)
+NoRecordInfo = (None, 0, 0)
 
 
 def replace_metadata(dtype, name, attribute, value, current_name=""):
@@ -2183,6 +2255,7 @@ def replace_metadata(dtype, name, attribute, value, current_name=""):
             "names": [],
             "formats": [],
             "offsets": [],
+            "itemsize": dtype.itemsize,
         }
         for fname, (dt, offset, *_) in dtype.fields.items():
             new_dt["names"].append(fname)

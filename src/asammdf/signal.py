@@ -5,7 +5,6 @@ import logging
 from pathlib import Path
 from textwrap import fill
 from typing import Any, overload, TYPE_CHECKING, Union
-import warnings
 
 import numpy as np
 from numpy.typing import ArrayLike, DTypeLike, NDArray
@@ -37,27 +36,39 @@ logger = logging.getLogger("asammdf")
 ORIGIN_UNKNOWN = (-1, -1)
 
 
-def convert(arr, ignore_value2text_conversions=False):
+def has_conversion(dtype: np.dtype[Any]) -> bool:
+    dtype = dtype.base
+    if dtype.fields:
+        return any(has_conversion(dt) for dt, *_ in dtype.fields.values())
+    return bool(dtype.metadata and dtype.metadata.get("conversion"))
+
+
+def convert(arr: NDArray[Any], ignore_value2text_conversions: bool = False) -> NDArray[Any]:
     fields = arr.dtype.fields
 
     if fields:
         arrays = []
         types = []
 
-        for name, (dt, offset) in arr.dtype.fields.items():
+        for name in fields:
             converted = convert(arr[name], ignore_value2text_conversions=ignore_value2text_conversions)
             arrays.append(converted)
-            types.append((name, converted.dtype, converted.shape[1:]))
+            types.append((name, converted.dtype, converted.shape[arr.ndim :]))
 
-        res = np.rec.fromarrays(arrays, dtype=types)
-        res = res.view(np.lib.format.drop_metadata(res.dtype))
+        # keep the shape of structure arrays, each field is filled with its converted values
+        res: NDArray[Any] = np.empty(arr.shape, dtype=np.lib.format.drop_metadata(np.dtype(types))).view(np.recarray)
+        for name, converted in zip(fields, arrays, strict=True):
+            res[name] = converted
 
     else:
         dtype = arr.dtype
         if (metadata := dtype.base.metadata) and "conversion" in metadata:
             conversion = metadata["conversion"]
             if conversion:
-                res = conversion.convert(arr, ignore_value2text_conversions=ignore_value2text_conversions)
+                # conversions expect one value per record, so members of structure arrays are converted flat
+                res = conversion.convert(arr.reshape(-1), ignore_value2text_conversions=ignore_value2text_conversions)
+                if res.ndim:
+                    res = res.reshape(arr.shape + res.shape[1:])
             else:
                 res = arr
         else:
@@ -122,6 +133,12 @@ class Signal:  # noqa: PLW1641
         Encoding for string signals.
     flags : int, optional
         Flags for user-defined attributes and stream sync.
+    limits : tuple, optional
+        Lower and upper limit of the channel from MDF version 4, None if the
+        channel has no valid limits.
+    extended_limits : tuple, optional
+        Lower and upper extended limit of the channel from MDF version 4, None
+        if the channel has no valid extended limits.
 
     """
 
@@ -147,6 +164,8 @@ class Signal:  # noqa: PLW1641
         flags: int = Flags.no_flags,
         virtual_conversion: dict[str, object] | ChannelConversionType | None = None,
         virtual_master_conversion: dict[str, object] | ChannelConversionType | None = None,
+        limits: tuple[float, float] | None = None,
+        extended_limits: tuple[float, float] | None = None,
         **kwargs,
     ) -> None:
         if "raw" in kwargs:
@@ -206,6 +225,8 @@ class Signal:  # noqa: PLW1641
             self.encoding = encoding
             self.group_index = group_index
             self.channel_index = channel_index
+            self.limits = limits
+            self.extended_limits = extended_limits
             self._invalidation_bits = InvalidationArray(invalidation_bits) if invalidation_bits is not None else None
 
             self.source: Source | None
@@ -846,6 +867,7 @@ class Signal:  # noqa: PLW1641
         float_interpolation_mode: (
             FloatInterpolationModeType | FloatInterpolation
         ) = FloatInterpolation.LINEAR_INTERPOLATION,
+        index_cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] | None = None,
     ) -> "Signal":
         """Return a new `Signal` interpolated using the `new_timestamps`.
 
@@ -873,6 +895,15 @@ class Signal:  # noqa: PLW1641
 
             .. versionadded:: 6.2.0
 
+        index_cache : dict, optional
+            Empty dictionary used only for this cache and shared between
+            calls. Signals with the same timestamps array and the same
+            `new_timestamps` array then reuse the index of the previous
+            sample instead of computing it again. Only the last index is
+            kept. Clear the dictionary when timestamps are changed in place.
+
+            .. versionadded:: 9.0.0
+
         Returns
         -------
         signal : Signal
@@ -899,6 +930,21 @@ class Signal:  # noqa: PLW1641
             signal = self
             invalidation_bits: NDArray[np.bool] | None = signal.invalidation_bits
 
+            def previous_index() -> NDArray[np.intp]:
+                # a group shares one timestamps array, the entry keeps both arrays alive so their ids stay unique
+                key = (id(signal.timestamps), id(new_timestamps))
+                cached = index_cache.get(key) if index_cache is not None else None
+                if cached is not None:
+                    return cached[2]
+                idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
+                idx -= 1
+                idx[idx < 0] = 0
+                if index_cache is not None:
+                    # one entry is enough, signals with their own timestamps would otherwise each keep an index
+                    index_cache.clear()
+                    index_cache[key] = (signal.timestamps, new_timestamps, idx)
+                return idx
+
             if not len(signal.samples):
                 return Signal(
                     self.samples[:0].copy(),
@@ -908,9 +954,7 @@ class Signal:  # noqa: PLW1641
                 )
 
             if len(signal.samples.shape) > 1:
-                idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                idx -= 1
-                idx[idx < 0] = 0
+                idx = previous_index()
                 s = signal.samples[idx]
                 if invalidation_bits is not None:
                     invalidation_bits = invalidation_bits[idx]
@@ -919,9 +963,7 @@ class Signal:  # noqa: PLW1641
 
                 if kind == "f":
                     if float_interpolation_mode == FloatInterpolation.REPEAT_PREVIOUS_SAMPLE:
-                        idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                        idx -= 1
-                        idx[idx < 0] = 0
+                        idx = previous_index()
                         s = signal.samples[idx]
 
                         if invalidation_bits is not None:
@@ -931,9 +973,7 @@ class Signal:  # noqa: PLW1641
                         s = np.interp(new_timestamps, signal.timestamps, signal.samples)
 
                         if invalidation_bits is not None:
-                            idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                            idx -= 1
-                            idx[idx < 0] = 0
+                            idx = previous_index()
                             invalidation_bits = invalidation_bits[idx]
 
                 elif kind in "ui":
@@ -950,15 +990,11 @@ class Signal:  # noqa: PLW1641
                         s = np.interp(new_timestamps, signal.timestamps, signal.samples).astype(signal.samples.dtype)
 
                         if invalidation_bits is not None:
-                            idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                            idx -= 1
-                            idx[idx < 0] = 0
+                            idx = previous_index()
                             invalidation_bits = invalidation_bits[idx]
 
                     elif integer_interpolation_mode == IntegerInterpolation.REPEAT_PREVIOUS_SAMPLE:
-                        idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                        idx -= 1
-                        idx[idx < 0] = 0
+                        idx = previous_index()
 
                         s = signal.samples[idx]
 
@@ -966,9 +1002,7 @@ class Signal:  # noqa: PLW1641
                             invalidation_bits = invalidation_bits[idx]
 
                 else:
-                    idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
-                    idx -= 1
-                    idx[idx < 0] = 0
+                    idx = previous_index()
                     s = signal.samples[idx]
 
                     if invalidation_bits is not None:
@@ -1031,7 +1065,8 @@ class Signal:  # noqa: PLW1641
             samples=s,
             timestamps=time,
             invalidation_bits=invalidation_bits,
-            **self.invariable_attributes(conversion=conversion),
+            # the limits of the source channel do not hold for the computed values
+            **self.invariable_attributes(conversion=conversion, limits=None, extended_limits=None),
         )
 
     def __pos__(self) -> "Signal":
@@ -1042,7 +1077,7 @@ class Signal:  # noqa: PLW1641
             np.negative(self.samples),
             self.timestamps,
             invalidation_bits=self.invalidation_bits,
-            **self.invariable_attributes(),
+            **self.invariable_attributes(limits=None, extended_limits=None),
         )
 
     def __round__(self, n: int) -> "Signal":
@@ -1116,7 +1151,12 @@ class Signal:  # noqa: PLW1641
     def __invert__(self) -> "Signal":
         s = ~self.samples
         time = self.timestamps
-        return Signal(s, time, invalidation_bits=self.invalidation_bits, **self.invariable_attributes())
+        return Signal(
+            s,
+            time,
+            invalidation_bits=self.invalidation_bits,
+            **self.invariable_attributes(limits=None, extended_limits=None),
+        )
 
     def __lshift__(self, other: Union["Signal", NDArray[Any], float] | None) -> "Signal":
         return self.__apply_func(other, "__lshift__")
@@ -1156,7 +1196,7 @@ class Signal:  # noqa: PLW1641
             np.fabs(self.samples),
             self.timestamps,
             invalidation_bits=self.invalidation_bits,
-            **self.invariable_attributes(),
+            **self.invariable_attributes(limits=None, extended_limits=None),
         )
 
     @overload
@@ -1320,6 +1360,8 @@ class Signal:  # noqa: PLW1641
             "flags": self.flags,
             "virtual_conversion": self.virtual_conversion,
             "virtual_master_conversion": self.virtual_master_conversion,
+            "limits": self.limits,
+            "extended_limits": self.extended_limits,
         }
         attrs.update(kwargs)
         for attr in dropped_attributes:

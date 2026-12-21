@@ -1,9 +1,10 @@
 from abc import ABC
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
+from functools import wraps
 import logging
 from pathlib import Path
-from typing import Any, Generic, Required
+from typing import Any, Concatenate, Generic, Required
 
 import numpy as np
 from numpy.typing import DTypeLike, NDArray
@@ -14,10 +15,10 @@ from . import v4_blocks as v4b
 from .types import DbcFileType, StrPath
 from .utils import (
     ChannelsDB,
+    ChannelsStore,
     DataBlockInfo,
     MdfException,
     SignalDataBlockInfo,
-    ChannelsStore,
 )
 
 logger = logging.getLogger("asammdf")
@@ -50,8 +51,9 @@ _ST = TypeVar("_ST", list[int], list[int] | list[tuple[int, int]] | np.dtype[Any
 
 class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
     __slots__ = (
-        "_data_blocks",
         "_channel_dependencies",
+        "_data_blocks",
+        "_version",
         "channel_group",
         "channels",
         "data_group",
@@ -59,7 +61,8 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         "index",
         "read_split_count",
         "record",
-        "record_size",
+        "record_size_map",
+        "signal_invalidation_bits_nr",
         "signal_types",
         "single_channel_dtype",
         "sorted",
@@ -67,7 +70,6 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         "trigger",
         "uses_ld",
         "uuid",
-        "_version",
     )
 
     def __init__(self, data_group: _DG, index: int = 0, version=4) -> None:
@@ -76,12 +78,13 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         self.channels: ChannelsStore = ChannelsStore(index)
         self._channel_dependencies = []
         self.record: list[tuple[np.dtype[Any], int, int, int] | None] | None = None
-        self.record_size: dict[int, int] = {}
+        self.record_size_map: dict[int, int] = {}
         self.trigger: v3b.TriggerBlock | None = None
         self.sorted: bool
         self.string_dtypes: list[np.dtype[np.bytes_]] = []
         self._data_blocks: list[DataBlockInfo] | Iterator[DataBlockInfo] | tuple[DataBlockInfo] | Exception = []
-        self.signal_types: _ST
+        self.signal_invalidation_bits_nr: dict[int, int] = {}
+        self.signal_types: _ST = []
         self.single_channel_dtype: DTypeLike | None = None
         self.uses_ld = False
         self.read_split_count = 0
@@ -140,6 +143,21 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
                 if delta <= 0:
                     break
 
+    def cycles(self):
+
+        total_size = 0
+        for block in self.data_blocks:
+            if block.block_limit is not None:
+                total_size += block.block_limit
+            else:
+                total_size += block.original_size
+
+        record_size = self.record_size()
+        if record_size:
+            return min(self.channel_group.cycles_nr, total_size // record_size)
+        else:
+            return self.channel_group.cycles_nr
+
     @property
     def data_blocks(self):
         if not isinstance(self._data_blocks, list):
@@ -187,6 +205,14 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
     def get_signal_data_blocks(self, index: int) -> Iterator[SignalDataBlockInfo]:
         if blocks := self.channels[index].signal_data:
             yield from blocks
+
+    def record_size(self):
+
+        size = self.channel_group.samples_byte_nr
+        if not self.uses_ld and self._version >= 4:
+            size += self.channel_group.invalidation_bytes_nr
+
+        return size
 
 
 GroupV3 = Group[v3b.DataGroup, v3b.ChannelGroup, v3b.Channel, v3b.ChannelDependency, list[int]]
@@ -369,3 +395,17 @@ class LinInfo(_BusInfo):
 class LastCallInfo(TypedDict, total=False):
     CAN: CanInfo
     LIN: LinInfo
+
+
+def drops_temporary_master[M: MDF_Common[Any], **P, T](
+    method: Callable[Concatenate[M, P], Iterator[T]],
+) -> Callable[Concatenate[M, P], Iterator[T]]:
+    # the fragment loop sets a temporary master, an exception or an early close must not leave it behind
+    @wraps(method)
+    def wrapper(self: M, /, *args: P.args, **kwargs: P.kwargs) -> Iterator[T]:
+        try:
+            yield from method(self, *args, **kwargs)
+        finally:
+            self._set_temporary_master(None)
+
+    return wrapper

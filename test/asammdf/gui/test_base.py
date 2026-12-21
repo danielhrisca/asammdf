@@ -119,6 +119,7 @@ class TestBase(unittest.TestCase):
     settings.setValue("mdf/channels_view", "Internal file structure")
     settings.setValue("test/natural_sort_old", True)
     settings.setValue("check_unsaved_display", False)
+    settings.setValue("mdf/show_default_dspf_warning", False)
 
     longMessage = False
 

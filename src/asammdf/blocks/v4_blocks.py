@@ -21,7 +21,7 @@ import dateutil.tz
 from numexpr import evaluate
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from typing_extensions import TypedDict, List, Union
+from typing_extensions import TypedDict
 
 from .. import tool
 from . import v4_constants as v4c
@@ -47,16 +47,16 @@ from .utils import (
     get_text_v4,
     handle_incomplete_block,
     is_file_like,
+    is_plain_formula,
     lookup_keys,
     MdfException,
     NoRecordInfo,
-    RecordInfo,
     replace_metadata,
     SignalDataBlockInfo,
     UINT8_uf,
     UINT64_u,
     UINT64_uf,
-    UniqueDB
+    UniqueDB,
 )
 
 COMPRESSION_LEVEL = 1
@@ -83,6 +83,8 @@ SIMPLE_CHANNEL_PARAMS_uf = v4c.SIMPLE_CHANNEL_PARAMS_uf
 SINGLE_ATTACHMENT_CHANNEL_PARAMS_uf = v4c.SINGLE_ATTACHMENT_CHANNEL_PARAMS_uf
 
 EIGHT_BYTES: Final = bytes(8)
+
+NP_VOID: Final = np.dtype(np.void)
 
 logger = logging.getLogger("asammdf")
 
@@ -116,7 +118,6 @@ def dtype_with_composition(channel):
 
     dtype = np.dtype(get_fmt_v4(channel.data_type, channel.bit_offset + channel.bit_count, channel.channel_type))
 
-    name = channel.name
     if dep_list := channel.composition:
         if all(isinstance(dep, ChannelArrayBlock) for dep in dep_list):
             axes = []
@@ -126,7 +127,7 @@ def dtype_with_composition(channel):
             shape = tuple(axis["size"] for axis in axes)
             shape = shape or (1,)
 
-            return np.dtype((dtype, shape))
+            return np.dtype((dtype, shape), metadata={"conversion": channel.conversion, "axes": axes})
 
         else:
             ca_blocks = []
@@ -146,8 +147,10 @@ def dtype_with_composition(channel):
         
                 shape = tuple(axis["size"] for axis in axes)
                 shape = shape or (1,)
+                metadata = {"axes": axes}
             else:
                 shape = None
+                metadata = None
 
             offset = channel.byte_offset
             # the members give the size, bit_count of older files can include padding that is not in the record,
@@ -164,6 +167,9 @@ def dtype_with_composition(channel):
                     comp_dtype = replace_metadata(comp_dtype, "", "conversion", comp_channel.conversion)
                 comp_offset = max(comp_channel.byte_offset - offset, 0)
 
+                if comp_dtype.shape:
+                    comp_dtype = np.dtype([(comp_channel.name, comp_dtype.base, comp_dtype.shape)])
+
                 names.append(db.get_unique_name(comp_channel.name))
                 formats.append(comp_dtype)
                 offsets.append(comp_offset)
@@ -178,9 +184,10 @@ def dtype_with_composition(channel):
                     "itemsize": total_size,
                 }
             )
-
-            if shape is not None:
-                dtype = np.dtype((dtype, shape))
+            
+            if shape:
+                # array of structures
+                dtype = np.dtype((dtype, shape), metadata=metadata)
 
             return dtype
 
@@ -1186,7 +1193,7 @@ class ChannelKwargs(BlockKwargs, total=False):
     dtype: np.dtype[Any] | None
     index: int
     group: int
-    composition: Union[List[Union["Channel", ChannelArrayBlock]], None]
+    composition: list[Union["Channel", ChannelArrayBlock]] | None
 
 
 class Channel:
@@ -1276,6 +1283,7 @@ class Channel:
     """
 
     __slots__ = (
+        "_composition",
         "address",
         "attachment",
         "attachment_addr",
@@ -1288,9 +1296,8 @@ class Channel:
         "channel_type",
         "comment",
         "comment_addr",
-        "_composition",
-        "components",
         "component_addr",
+        "components",
         "conversion",
         "conversion_addr",
         "conversions",
@@ -1303,9 +1310,9 @@ class Channel:
         "dtype",
         "fast_path",
         "flags",
+        "group",
         "id",
         "index",
-        "group",
         "links_nr",
         "lower_ext_limit",
         "lower_limit",
@@ -1332,7 +1339,7 @@ class Channel:
     )
 
     def __init__(self, **kwargs: Unpack[ChannelKwargs]) -> None:
-        self.dtype: np.dtype[Any] | None = kwargs.get("dtype", np.dtype(np.void))
+        self.dtype: np.dtype[Any] | None = kwargs.get("dtype", NP_VOID)
         self.axes = self.conversions = self.units = None
         self.signal_data: list[SignalDataBlockInfo] | None = None
         self.record_info = NoRecordInfo
@@ -1522,7 +1529,7 @@ class Channel:
                     self.unit = get_text_v4(self.unit_addr, stream, mapped=mapped, file_limit=file_limit)
                     # the unit can also be an MDBLOCK with the text in its <TX> element, otherwise keep it as it is
                     if self.unit.startswith("<CNunit"):
-                        self.unit = extract_xml_comment(self.unit) or self.unit
+                        self.unit = extract_xml_comment(self.unit)
                     cache[self.unit_addr] = self.unit
 
                 address = self.conversion_addr
@@ -1774,7 +1781,7 @@ class Channel:
 
                 self.unit = get_text_v4(self.unit_addr, stream, mapped=mapped, file_limit=file_limit)
                 if self.unit.startswith("<CNunit"):
-                    self.unit = extract_xml_comment(self.unit) or self.unit
+                    self.unit = extract_xml_comment(self.unit)
 
                 si_map = kwargs["si_map"]
                 cc_map = kwargs["cc_map"]
@@ -2290,7 +2297,7 @@ unit: {self.unit}
     @composition.setter
     def composition(self, value):
         self._composition = value
-        self.dtype = np.dtype(np.void)
+        self.dtype = NP_VOID
     
         if self._composition:
             self.dtype = dtype_with_composition(self)
@@ -2337,7 +2344,7 @@ unit: {self.unit}
                 elif size > 8:
                     bit_offset += 16 - bit_size
 
-            if self.dtype == np.dtype(np.void):
+            if self.dtype == NP_VOID:
                 self.dtype = np.dtype(get_fmt_v4(data_type, size, ch_type))
 
             if (
@@ -2347,12 +2354,16 @@ unit: {self.unit}
             ):
                 self.standard_C_size = False
 
-            self.record_info = RecordInfo(
+            self.record_info = (
                 self.dtype,
                 self.dtype.itemsize,
                 start_offset,
                 bit_offset,
             )
+        else:
+            # virtual channels have no bytes in the record
+            self.dtype = np.dtype('V0')
+            self.record_info = NoRecordInfo
 
 
 class ChannelGroupKwargs(BlockKwargs, total=False):
@@ -2373,6 +2384,7 @@ class ChannelGroupKwargs(BlockKwargs, total=False):
     cg_master_addr: int
     si_map: dict[Union[bytes, int, "Source"], "SourceInformation"]
     file_limit: int | float
+    cg_master_index: int | None
 
 
 class ChannelGroup:
@@ -2444,7 +2456,7 @@ class ChannelGroup:
         self.comment = ""
         self.acq_name: str | None = ""
         self.acq_source = None
-        self.cg_master_index: int | None = None
+        self.cg_master_index: int | None = kwargs.get("cg_master_index")
 
         try:
             self.address = address = kwargs["address"]
@@ -3292,7 +3304,7 @@ class ChannelConversion(_ChannelConversionBase):
             self.name = get_text_v4(self.name_addr, stream, mapped=mapped, file_limit=file_limit)
             self.unit = get_text_v4(self.unit_addr, stream, mapped=mapped, file_limit=file_limit)
             if self.unit.startswith("<CCunit"):
-                self.unit = extract_xml_comment(self.unit) or self.unit
+                self.unit = extract_xml_comment(self.unit)
             self.comment = get_text_v4(self.comment_addr, stream, mapped=mapped, file_limit=file_limit)
 
             conv_type = conv
@@ -3907,11 +3919,14 @@ class ChannelConversion(_ChannelConversionBase):
                 NaN = np.nan
                 new_values = evaluate(self.formula.replace("X1", "X"))
             except:
-                if lambdify is not None:
+                formula = self.formula.replace("X1", "X")
+                if lambdify is not None and not is_plain_formula(formula, "X"):
+                    logger.warning(f"Unsupported conversion formula {formula!r}, the raw values are used")
+                elif lambdify is not None:
                     X_symbol = symbols("X")
                     expr = lambdify(
                         X_symbol,
-                        self.formula.replace("X1", "X"),
+                        formula,
                         modules=[{"INF": np.inf, "NaN": np.nan}, "numpy"],
                         dummify=False,
                         cse=True,

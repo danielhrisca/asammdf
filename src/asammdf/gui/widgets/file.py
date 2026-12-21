@@ -16,7 +16,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ... import mdf as mdf_module
 from ... import tool
 from ...blocks.options import get_global_option
-from ...blocks.utils import extract_encryption_information, extract_xml_comment, Terminated
+from ...blocks.utils import CHANNEL_GROUP, extract_encryption_information, extract_xml_comment, Terminated
 from ...blocks.v4_blocks import AttachmentBlock, FileHistory, HeaderBlock
 from ...blocks.v4_blocks import TextBlock as TextV4
 from ...blocks.v4_constants import (
@@ -29,8 +29,7 @@ from ...blocks.v4_constants import (
     FLAG_CG_BUS_EVENT,
 )
 from ...mdf import MDF
-from .. import serde
-from .. import utils
+from .. import serde, utils
 from ..dialogs.advanced_search import AdvancedSearch
 from ..dialogs.channel_group_info import ChannelGroupInfoDialog
 from ..dialogs.channel_info import ChannelInfoDialog
@@ -49,7 +48,6 @@ from ..ui.file_widget import Ui_file_widget
 from ..utils import (
     COMPRESSION_OPTIONS,
     GREEN,
-    HelperChannel,
     run_thread_with_progress,
     setup_progress,
     StaticIcons,
@@ -526,13 +524,29 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
             default_display_file = self.mdf.header._common_properties.get("pr_display_file", "")
 
             if default_display_file:
-                default_display_file = Path(default_display_file)
-                if default_display_file.exists():
-                    self.load_channel_list(file_name=default_display_file, show_progress=False)
+                settings = QtCore.QSettings()
+                show_default_dspf_warning = settings.value("mdf/show_default_dspf_warning", True, type=bool)
+
+                if show_default_dspf_warning:
+                    result = MessageBox.question(
+                        self,
+                        "Load default display file?",
+                        "Would you like to load default display file for this measurement file?\n"
+                        "The functions defined in the file might contain malicious code. Please review the display file before loading.\n"
+                        "See the details",
+                        detailed_text=f'Display file path: {default_display_file}',
+                    )
                 else:
-                    default_display_file = Path(self.mdf.original_name).parent / default_display_file.name
+                    result = MessageBox.Yes
+
+                if result == MessageBox.Yes:
+                    default_display_file = Path(default_display_file)
                     if default_display_file.exists():
                         self.load_channel_list(file_name=default_display_file, show_progress=False)
+                    else:
+                        default_display_file = Path(self.mdf.original_name).parent / default_display_file.name
+                        if default_display_file.exists():
+                            self.load_channel_list(file_name=default_display_file, show_progress=False)
 
         self.restore_export_setttings()
         self.connect_export_updates()
@@ -615,9 +629,9 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
         iterator = QtWidgets.QTreeWidgetItemIterator(widget)
         signals = set()
 
-        if widget.mode == "Internal file structure":
+        if widget.mode in ("Internal file structure", "Virtual groups"):
             while item := iterator.value():
-                if item.entry[1] != 0xFFFFFFFFFFFFFFFF:
+                if item.entry[1] != CHANNEL_GROUP:
                     if item.checkState(0) == QtCore.Qt.CheckState.Checked:
                         signals.add(item.entry)
 
@@ -676,7 +690,7 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
 
             items = []
             for i, group in enumerate(self.mdf.groups):
-                entry = i, 0xFFFFFFFFFFFFFFFF
+                entry = i, CHANNEL_GROUP
 
                 channel_group = MinimalTreeItem(entry, origin_uuid=self.uuid)
 
@@ -740,6 +754,82 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
 
             widget.addTopLevelItems(items)
 
+        elif widget.mode == "Virtual groups":
+            search_name.setVisible(False)
+            search_bus.setVisible(False)
+
+            items = []
+            for i, virtual_group in enumerate(self.mdf.virtual_groups.values()):
+                entry = i, CHANNEL_GROUP
+                
+                channel_group = MinimalTreeItem(entry, origin_uuid=self.uuid)
+
+                idx = self.mdf.virtual_groups_map[virtual_group.groups[0]]
+                group = self.mdf.groups[idx]
+
+                comment = extract_xml_comment(group.channel_group.comment)
+
+                if source := group.channel_group.acq_source:
+                    if source.bus_type == BUS_TYPE_CAN:
+                        ico = ":/bus_can.png"
+                    elif source.bus_type == BUS_TYPE_LIN:
+                        ico = ":/bus_lin.png"
+                    elif source.bus_type == BUS_TYPE_ETHERNET:
+                        ico = ":/bus_eth.png"
+                    elif source.bus_type == BUS_TYPE_USB:
+                        ico = ":/bus_usb.png"
+                    elif source.bus_type == BUS_TYPE_FLEXRAY:
+                        ico = ":/bus_flx.png"
+                    else:
+                        ico = None
+
+                    channel_group.setIcon(0, StaticIcons.icon(ico))
+
+                if self.display_cg_name:
+                    acq_name = getattr(group.channel_group, "acq_name", "")
+                    if acq_name:
+                        base_name = f"Virtual Group {i} {acq_name}"
+                    else:
+                        base_name = f"Virtual Group {i}"
+                    if comment and acq_name != comment:
+                        name = base_name + f" ({comment})"
+                    else:
+                        name = base_name
+
+                else:
+                    base_name = f"Channel group {i}"
+                    if comment:
+                        name = base_name + f" ({comment})"
+                    else:
+                        name = base_name
+
+                channel_group.setText(0, name)
+                channel_group.setText(1, f'{group.channel_group.cycles_nr} samples')
+                channel_group.setIcon(0, utils.StaticIcons.icon("group"))
+                channel_group.setFlags(
+                    channel_group.flags()
+                    | QtCore.Qt.ItemFlag.ItemIsAutoTristate
+                    | QtCore.Qt.ItemFlag.ItemIsUserCheckable
+                )
+
+                if group.channel_group.cycles_nr:
+                    channel_group.setForeground(0, QtGui.QBrush(QtGui.QColor(GREEN)))
+                    channel_group.setForeground(1, QtGui.QBrush(QtGui.QColor(GREEN)))
+                items.append(channel_group)
+
+                for idx in virtual_group.groups:
+                    group = self.mdf.groups[idx]
+
+                    add_children(
+                        channel_group,
+                        group.channels,
+                        signals,
+                        origin_uuid=self.uuid,
+                        version=self.mdf.version,
+                    )
+
+            widget.addTopLevelItems(items)
+
         else:
             # widget.mode == "Selected channels only"
             search_name.setVisible(False)
@@ -750,7 +840,7 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
                 gp_index, ch_index = entry
                 ch = self.mdf.groups[gp_index].channels[ch_index]
                 channel = MinimalTreeItem(entry, ch.name, origin_uuid=self.uuid)
-                child.setToolTip(0, f"{ch.name} @ group {ch.group}, index {ch.index}")
+                channel.setToolTip(0, f"{ch.name} @ group {ch.group}, index {ch.index}")
                 channel.setCheckState(0, QtCore.Qt.CheckState.Checked)
                 items.append(channel)
 
@@ -1659,7 +1749,7 @@ MultiRasterSeparator;&
 
     def show_info(self, item, column):
         group_index, index = item.entry
-        if index == 0xFFFFFFFFFFFFFFFF:
+        if index == CHANNEL_GROUP:
             group = self.mdf.groups[group_index]
 
             msg = ChannelGroupInfoDialog(self.mdf, group, group_index, self)
@@ -1938,10 +2028,12 @@ MultiRasterSeparator;&
         if sender is self.extract_bus_format:
             self.extract_bus_compression.clear()
             self.extract_bus_compression.addItems(options)
+            self.extract_bus_columnar_storage.setEnabled(format and format >= "4.20")
 
         elif sender is self.mdf_version:
             self.mdf_compression.clear()
             self.mdf_compression.addItems(options)
+            self.mdf_columnar_storage.setEnabled(format and format >= "4.20")
 
     def extract_bus_logging_finished(self):
         if self._progress.error is None:
@@ -1984,6 +2076,7 @@ MultiRasterSeparator;&
                 database_files["LIN"].append((widget.database.text(), widget.bus.currentIndex()))
 
         compression = self.extract_bus_compression.currentIndex()
+        columnar_storage = self.extract_bus_columnar_storage.isChecked()
 
         if version < "4.00":
             filter = "MDF version 3 files (*.dat *.mdf)"
@@ -2011,11 +2104,11 @@ MultiRasterSeparator;&
 
         self._progress.run_thread_with_progress(
             target=self.extract_bus_logging_thread,
-            args=(file_name, suffix, database_files, version, compression),
+            args=(file_name, suffix, database_files, version, compression, columnar_storage),
             kwargs={},
         )
 
-    def extract_bus_logging_thread(self, file_name, suffix, database_files, version, compression, progress):
+    def extract_bus_logging_thread(self, file_name, suffix, database_files, version, compression, columnar_storage, progress):
         file_name = Path(file_name).with_suffix(suffix)
 
         progress.signals.setWindowIcon.emit("down")
@@ -2028,6 +2121,7 @@ MultiRasterSeparator;&
             version=version,
             prefix=self.prefix.text().strip(),
             progress=progress,
+            columnar_storage=columnar_storage,
         )
 
         # then save it
@@ -2712,6 +2806,7 @@ MultiRasterSeparator;&
                 "mdf_compression": CompressionAlgorithm(self.mdf_compression.currentIndex()),
                 "mdf_split": self.mdf_split.checkState() == QtCore.Qt.CheckState.Checked,
                 "mdf_split_size": self.mdf_split_size.value() * 1024 * 1024,
+                "mdf_columnar_storage": self.mdf_columnar_storage.checkState() == QtCore.Qt.CheckState.Checked,
             }
 
         elif output_format == "MAT":
@@ -3013,6 +3108,7 @@ MultiRasterSeparator;&
             result = mdf.convert(
                 version=version,
                 progress=progress,
+                columnar_storage=opts.mdf_columnar_storage,
             )
 
             result.configure(
@@ -3453,6 +3549,7 @@ MultiRasterSeparator;&
         self.mdf_compression.currentTextChanged.connect(self.store_export_setttings)
         self.mdf_split.checkStateChanged.connect(self.store_export_setttings)
         self.mdf_split_size.valueChanged.connect(self.store_export_setttings)
+        self.mdf_columnar_storage.checkStateChanged.connect(self.store_export_setttings)
 
         self.single_time_base.checkStateChanged.connect(self.store_export_setttings)
         self.time_from_zero.checkStateChanged.connect(self.store_export_setttings)
@@ -3495,6 +3592,7 @@ MultiRasterSeparator;&
         self.mdf_compression.setCurrentText(self._settings.value("export/MDF/compression", "transposed deflate"))
         self.mdf_split.setChecked(self._settings.value("export/MDF/split_data_blocks", True, type=bool))
         self.mdf_split_size.setValue(self._settings.value("export/MDF/split_size", 4, type=int))
+        self.mdf_columnar_storage.setChecked(self._settings.value("export/MDF/columnar_storage", False, type=bool))
 
         self.single_time_base.setChecked(self._settings.value("export/HDF5/single_time_base", False, type=bool))
         self.time_from_zero.setChecked(self._settings.value("export/HDF5/time_from_zero", False, type=bool))
@@ -3543,6 +3641,7 @@ MultiRasterSeparator;&
         self._settings.setValue("export/MDF/compression", self.mdf_compression.currentText())
         self._settings.setValue("export/MDF/split_data_blocks", self.mdf_split.isChecked())
         self._settings.setValue("export/MDF/split_size", self.mdf_split_size.value())
+        self._settings.setValue("export/MDF/columnar_storage", self.mdf_columnar_storage.isChecked())
 
         self._settings.setValue("export/HDF5/single_time_base", self.single_time_base.isChecked())
         self._settings.setValue("export/HDF5/time_from_zero", self.time_from_zero.isChecked())

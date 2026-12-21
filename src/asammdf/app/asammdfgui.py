@@ -1,3 +1,26 @@
+import importlib
+
+importlib.asammdf_allow_imports = True
+
+old_import_module = importlib.import_module
+old___import__ = importlib.__import__
+
+def new_import_module(name, package=None):
+    if importlib.asammdf_allow_imports:
+        return old_import_module(name, package)
+    else:
+        raise Exception('cannot use imports in virtual function definition')
+
+def new___import__(name, globals=None, locals=None, fromlist=(), level=0):
+    if importlib.asammdf_allow_imports:
+        return old___import__(name, globals, locals, fromlist, level)
+    else:
+        raise Exception('cannot use imports in virtual function definition')
+
+importlib.import_module = new_import_module
+importlib.__import__ = new___import__
+
+
 import argparse
 import os
 import sys

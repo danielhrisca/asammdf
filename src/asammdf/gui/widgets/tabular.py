@@ -30,15 +30,12 @@ class Tabular(TabularBase):
             signals = pd.DataFrame()
         else:
             index = pd.Series(np.arange(len(signals), dtype="u8"), index=signals.index)
-            signals["Index"] = index
-
             signals["timestamps"] = signals.index
 
             if ranges is not None:
                 ranges["timestamps"] = []
             signals.index = index
-            signals = self._format_channel_values(signals.drop(columns="Index"))
-            self.signals_descr.update(dict.fromkeys(signals.columns, 0))
+            signals = self._prepare_columns(signals)
 
             names = list(signals.columns)
             names = [

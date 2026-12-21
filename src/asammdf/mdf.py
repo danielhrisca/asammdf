@@ -1,7 +1,7 @@
 """Common MDF file format module"""
 
 import bz2
-from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Container, Hashable, Iterable, Iterator, Sequence
 from copy import deepcopy
 import csv
 from datetime import datetime, UTC
@@ -23,8 +23,8 @@ from traceback import format_exc
 from types import TracebackType
 import typing
 from typing import Any, Literal, LiteralString, Never, Optional, overload, Union, Unpack
-import xml.etree.ElementTree as ET
 import warnings
+import xml.etree.ElementTree as ET
 import zipfile
 
 from canmatrix import CanMatrix
@@ -75,6 +75,7 @@ from .blocks.utils import (
     csv_bytearray2hex,
     DataBlockInfo,
     downcast,
+    extract_xml_comment,
     FileLike,
     Fragment,
     is_file_like,
@@ -106,7 +107,7 @@ from .blocks.v4_blocks import (
     FileIdentificationBlock,
     SourceInformation,
 )
-from .signal import InvalidationArray, Signal
+from .signal import convert, has_conversion, InvalidationArray, Signal
 
 try:
     import fsspec
@@ -194,8 +195,15 @@ def get_measurement_timestamp_and_version(
     return header.start_time, version
 
 
-def _copy_start_time(source: v4b.HeaderBlock | v3b.HeaderBlock, target: v4b.HeaderBlock | v3b.HeaderBlock) -> None:
-    target.start_time = source.start_time
+def _copy_start_time(
+    source: v4b.HeaderBlock | v3b.HeaderBlock, target: v4b.HeaderBlock | v3b.HeaderBlock, delta: float | None = None
+) -> None:
+    if delta is None:
+        target.start_time = source.start_time
+    else:
+        # naive start times and MDF 2 and 3 headers use the local time of the computer
+        tz = source.start_time.tzinfo if isinstance(target, v4b.HeaderBlock) else None
+        target.start_time = datetime.fromtimestamp(source.start_time.timestamp() + delta, tz)
     # start_time folds the MDF 4 DST offset into a fixed UTC offset, keep both offsets of the source
     if (
         isinstance(source, v4b.HeaderBlock)
@@ -204,6 +212,16 @@ def _copy_start_time(source: v4b.HeaderBlock | v3b.HeaderBlock, target: v4b.Head
     ):
         target.tz_offset = source.tz_offset
         target.daylight_save_time = source.daylight_save_time
+
+
+def _free_name(name: str, used: Container[str], limit: int | None = None) -> str:
+    # exports add members and array elements under a name that nothing in the file uses yet
+    free, n = name[:limit], 0
+    while free in used:
+        n += 1
+        suffix = f"_{n}"
+        free = name[: None if limit is None else limit - len(suffix)] + suffix
+    return free
 
 
 def get_temporary_filename(path: Path = Path("temporary.mf4"), dir: StrPath | None = None) -> Path:
@@ -241,7 +259,7 @@ class MDF:
 
     version : str, default '4.10'
         MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10', '3.20',
-        '3.30', '4.00', '4.10', '4.11', '4.20'). This argument is only used for
+        '3.30', '4.00', '4.10', '4.11', '4.20', '4.30'). This argument is only used for
         MDF objects created from scratch; for MDF objects created from a file
         the version is set to file version.
 
@@ -285,6 +303,9 @@ class MDF:
 
         .. versionadded:: 8.7.0
 
+    columnar_storage : bool, default False
+        Use columnar storage if the MDF version is at leawst 4.20
+
     Examples
     --------
     >>> mdf = MDF(version='3.30')  # new MDF object with version 3.30
@@ -302,7 +323,7 @@ class MDF:
         **kwargs: Unpack[MdfKwargs],
     ) -> None:
         if "raw" in kwargs:
-            warnings.warn("the 'channels' argument for the MDF class has been removed", warning.DeprecationWarning, stacklevel=2)
+            warnings.warn("the 'channels' argument for the MDF class has been removed", warnings.DeprecationWarning, stacklevel=2)
         
         if "callback" in kwargs:
             kwargs["progress"] = kwargs["callback"]
@@ -1082,14 +1103,19 @@ class MDF:
             raise MdfException("Attachments are only supported in MDF4 files")
         return self._mdf.extract_attachment(index=index, password=password)
 
-    def convert(self, version: str | Version, progress: Any | None = None) -> "MDF":
+    def convert(self, version: str | Version, progress: Any | None = None, **kwargs) -> "MDF":
         """Convert `MDF` to other version.
 
         Parameters
         ----------
         version : str
             New MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10',
-            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20').
+            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20', '4.30').
+
+        columnar_storage : bool, default False
+            Use columnar storage if MDF version is at least 4.20
+
+            .. versionadded:: 9.0.0
 
         Returns
         -------
@@ -1101,13 +1127,14 @@ class MDF:
         if (
             self.version >= "4.00"
             and version >= "4.00"
-            and not self._mdf._column_storage
+            and not self._mdf._columnar_storage
             and not self._mdf._add_array_components
         ):
             out = self._convert_mf4_fast(version, progress)
 
         else:
-            out = MDF(version=version, **self._mdf._kwargs)
+            kwargs = {**self._mdf._kwargs, **kwargs}
+            out = MDF(version=version, **kwargs)
 
             out.configure(from_other=self)
 
@@ -1181,6 +1208,10 @@ class MDF:
         self._mdf._mapped_file = None
         self._mdf._file = None
         self._mdf._tempfile = None
+
+        for group in self.groups:
+            # consume the generators so that deepcopy does not fail
+            _ = group.data_blocks
 
         out = deepcopy(self)
 
@@ -1266,7 +1297,7 @@ class MDF:
 
         version : str, optional
             New MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10',
-            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20'); default is None
+            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20', '4.30'); default is None
             and in this case the original file version is used.
         include_ends : bool, default True
             Include the `start` and `stop` timestamps after cutting the signal.
@@ -1299,7 +1330,7 @@ class MDF:
         if (
             self.version >= "4.00"
             and version >= "4.00"
-            and not self._mdf._column_storage
+            and not self._mdf._columnar_storage
             and not self._mdf._add_array_components
             and all(not gp.uses_ld for gp in self.groups)
         ):
@@ -1335,8 +1366,7 @@ class MDF:
 
         if time_from_zero:
             delta = start if start else 0.0
-            t_epoch = self.header.start_time.timestamp() + delta
-            out.header.start_time = datetime.fromtimestamp(t_epoch)
+            _copy_start_time(self.header, out.header, delta)
         else:
             delta = 0
             _copy_start_time(self.header, out.header)
@@ -1589,7 +1619,7 @@ class MDF:
 
         for i, group in enumerate(self.groups):
             channel_group = group.channel_group
-            record_size = channel_group.samples_byte_nr + channel_group.invalidation_bytes_nr
+            record_size = group.record_size()
 
             stream: FileLike | mmap.mmap | tempfile._TemporaryFileWrapper[bytes]
             if group.data_location == v4c.LOCATION_ORIGINAL_FILE:
@@ -1776,6 +1806,10 @@ class MDF:
         self._mdf._file = None
         self._mdf._tempfile = None
 
+        for group in self.groups:
+            # consume the generators so that deepcopy does not fail
+            _ = group.data_blocks
+
         out = deepcopy(self)
 
         self._mdf._mapped_file = _mapped_file
@@ -1815,7 +1849,7 @@ class MDF:
                 stream = self._mdf._tempfile
 
             channel_group = gp.channel_group
-            record_size = channel_group.samples_byte_nr + channel_group.invalidation_bytes_nr
+            record_size = gp.record_size()
 
             gp.data_location = v4c.LOCATION_TEMPORARY_FILE
 
@@ -2496,7 +2530,7 @@ class MDF:
                 if progress is not None and progress.stop:
                     raise Terminated
 
-                for ch in grp.channels:
+                for ch in grp.channels.all() if isinstance(self._mdf, mdf_v4.MDF4) else grp.channels:
                     if use_display_names:
                         channel_name = list(ch.display_names)[0] if ch.display_names else ch.name
                     else:
@@ -2560,12 +2594,16 @@ class MDF:
                         comment = comments.get(channel, "")
 
                         if samples.dtype.kind == "O":
-                            if isinstance(samples[0], np.ndarray):
-                                samples = np.vstack(list(samples))
+                            if isinstance(samples.iloc[0], np.ndarray):
+                                samples = np.stack(list(samples))
+                            elif pd.api.types.infer_dtype(samples, skipna=False) == "bytes":
+                                # text channels as fixed size bytes like the export per group
+                                samples = samples.to_numpy().astype("S")
                             else:
                                 continue
 
-                        if compression:
+                        # SZIP does not support fixed-width strings
+                        if compression and not (compression == "szip" and samples.dtype.kind == "S"):
                             dataset = group.create_dataset(channel, data=samples, compression=compression)
                         else:
                             dataset = group.create_dataset(channel, data=samples)
@@ -2666,6 +2704,17 @@ class MDF:
                         if not channels:
                             continue
 
+                        # members and array elements come last, so they never take the name of a primary channel
+                        primary = set(channels)
+                        channels += [
+                            (None, gp_index, ch_index)
+                            for gp_index, channel_indexes in self.included_channels(group_index, minimal=False)[
+                                group_index
+                            ].items()
+                            for ch_index in channel_indexes
+                            if (None, gp_index, ch_index) not in primary
+                        ]
+
                         signals = self.select(channels, raw=raw)
 
                         for j, sig in enumerate(signals):
@@ -2675,6 +2724,8 @@ class MDF:
                                 name = sig.name
                             name = name.replace("\\", "_").replace("/", "_")
                             name = unique_names.get_unique_name(name)
+                            if j >= len(primary):
+                                name = _free_name(name, group)
                             if reduce_memory_usage:
                                 sig.samples = downcast(sig.samples)
                             if compression:
@@ -2775,7 +2826,7 @@ class MDF:
                     writer.writerow(names_row)
 
                     if kwargs.get("add_units", False):
-                        units_row = [units[name] for name in names_row]
+                        units_row = [units.get(name, "") for name in names_row]
                         writer.writerow(units_row)
 
                     for col in df:
@@ -2842,7 +2893,8 @@ class MDF:
                     logger.info(message)
 
                     if len(virtual_group.groups) == 1:
-                        comment = self.groups[virtual_group.groups[0]].channel_group.comment
+                        # the file name gets the text of an XML comment, the whole XML can exceed the name length limit
+                        comment = extract_xml_comment(self.groups[virtual_group.groups[0]].channel_group.comment)
                     else:
                         comment = ""
 
@@ -2867,7 +2919,7 @@ class MDF:
                         units = {}
                         used_names = UniqueDB()
 
-                        for gp_index, channel_indexes in self.included_channels(group_index)[group_index].items():
+                        for gp_index, channel_indexes in self.included_channels(group_index, minimal=False)[group_index].items():
                             for ch_index in channel_indexes:
                                 ch = self.groups[gp_index].channels[ch_index]
 
@@ -2932,7 +2984,7 @@ class MDF:
                         writer.writerow(names_row)
 
                         if add_units:
-                            units_row = [units[name] for name in names_row]
+                            units_row = [units.get(name, "") for name in names_row]
                             writer.writerow(units_row)
 
                         for col in df:
@@ -3016,6 +3068,17 @@ class MDF:
                     if not channels:
                         continue
 
+                    # members and array elements come last, so they never take the name of a primary channel
+                    primary = set(channels)
+                    channels += [
+                        (None, gp_index, ch_index)
+                        for gp_index, channel_indexes in self.included_channels(group_index, minimal=False)[
+                            group_index
+                        ].items()
+                        for ch_index in channel_indexes
+                        if (None, gp_index, ch_index) not in primary
+                    ]
+
                     signals = self.select(
                         channels,
                         ignore_value2text_conversions=ignore_value2text_conversions,
@@ -3026,8 +3089,13 @@ class MDF:
                     master.samples = master.timestamps
 
                     signals.insert(0, master)
+                    group_data: dict[str, NDArray[Any]] = {}
+                    matlab_names: set[str] | None = None
 
                     for j, sig in enumerate(signals):
+                        if j > len(primary) and sig.samples.dtype.names:
+                            # decompose already wrote its fields, and they also come as members of their own
+                            continue
                         if j == 0:
                             channel_name = master_name_template.format(i, "timestamps")
                         else:
@@ -3049,10 +3117,18 @@ class MDF:
                                 channel_name_template.format(i, channel_name): _v for channel_name, _v in sigs.items()
                             }
 
-                            mdict.update(sigs)
+                            group_data.update(sigs)
 
                         else:
-                            mdict[channel_name] = sig.samples
+                            if j > len(primary):
+                                # MATLAB cuts variable names after 63 characters
+                                if matlab_names is None:
+                                    matlab_names = {key[:63] for key in group_data}
+                                channel_name = _free_name(channel_name, matlab_names, 63)
+                                matlab_names.add(channel_name)
+                            group_data[channel_name] = sig.samples
+
+                    mdict.update(group_data)
 
                     if progress is not None:
                         if callable(progress):
@@ -3188,7 +3264,7 @@ class MDF:
 
         version : str, optional
             New MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10',
-            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20'); default is None
+            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20', '4.30'); default is None
             and in this case the original file version is used.
 
         Returns
@@ -3458,6 +3534,11 @@ class MDF:
 
             .. versionadded:: 8.1.0
 
+        columnar_storage : bool, default False
+            Use columnar storage if MDF version is at least 4.20
+
+            .. versionadded:: 9.0.0
+
         Returns
         -------
         concatenated : MDF
@@ -3553,6 +3634,7 @@ class MDF:
         cg_dtypes: dict[int, list[np.dtype[Any]]] = {}
         included_channel_names: list[list[str]] = []
         cg_map: dict[int, int] = {}
+        invalidation_signals: dict[int, dict[int, int]] = {}
 
         if add_samples_origin:
             dict_conversion: dict[str, object] = {}
@@ -3578,11 +3660,11 @@ class MDF:
                 version = validate_version_argument(version)
                 first_version = mdf.version
 
-                kwargs = dict(mdf._mdf._kwargs)  # type: ignore[assignment]
+                kwargs = {**mdf._mdf._kwargs, **kwargs}  # type: ignore[assignment]
 
                 merged = MDF(
                     version=version,
-                    **mdf._mdf._kwargs.copy(),
+                    **kwargs,
                 )
 
                 merged.configure(from_other=mdf)
@@ -3717,7 +3799,7 @@ class MDF:
                 index = cg_translations[group_index] if reorder_channel_groups else group_index
                 if index is None or (last := last_timestamps[i]) is None:
                     continue
-                if cycles_nr := mdf.groups[index].channel_group.cycles_nr:
+                if cycles_nr := mdf.groups[index].cycles():
                     master = mdf.get_master(index, record_count=min(2, cycles_nr)) + offset
                     if len(master):
                         backlogs.append(last - master[0])
@@ -3790,6 +3872,32 @@ class MDF:
                             first_timestamp = first_signal.timestamps[0]
                             original_first_timestamp = first_timestamp
 
+                        if isinstance(mdf._mdf, mdf_v4.MDF4):
+                            # the output record layout is fixed by the first append, so every channel
+                            # with the invalidation flag gets a bit, even if this fragment is valid
+                            channels = [
+                                (gp_index, mdf._mdf.groups[gp_index].channels[ch_index])
+                                for gp_index, ch_indexes in included_channels.items()
+                                for ch_index in ch_indexes
+                            ]
+                            source_bits: dict[tuple[int, int], int] = {}
+                            invalidation_signals[i] = {}
+                            for j, (gp_index, channel) in enumerate(channels):
+                                if channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT:
+                                    # channels sharing a source bit keep sharing one output bit
+                                    invalidation_signals[i][j] = source_bits.setdefault(
+                                        (gp_index, channel.pos_invalidation_bit), j
+                                    )
+                                elif signals[j].invalidation_bits is not None:
+                                    invalidation_signals[i][j] = j
+
+                            valid = np.zeros(len(first_signal), dtype=bool)
+                            for j, bit in invalidation_signals[i].items():
+                                bits = signals[j].invalidation_bits
+                                signals[j].invalidation_bits = InvalidationArray(
+                                    valid if bits is None else np.asarray(bits), (0, bit)
+                                )
+
                         if add_samples_origin:
                             signals.append(
                                 Signal(
@@ -3844,6 +3952,20 @@ class MDF:
                             last_timestamp = master[-1]
 
                             signals_samples[0] = master, None
+
+                            if reserved := invalidation_signals.get(i):
+                                # extend packs one mask per reserved channel in their order and keeps the last
+                                # one of a shared bit, so that one combines the masks of all channels on the bit
+                                valid = np.zeros(len(master), dtype=bool)
+                                masks: dict[int, NDArray[np.bool]] = {}
+                                for j, (samples, inval) in enumerate(signals_samples[1:]):
+                                    if (pos := reserved.get(j)) is None:
+                                        inval = None
+                                    else:
+                                        mask = valid if inval is None else np.asarray(inval)
+                                        masks[pos] = mask if pos not in masks else masks[pos] | mask
+                                        inval = InvalidationArray(masks[pos], (0, pos))
+                                    signals_samples[j + 1] = samples, inval
 
                             if add_samples_origin:
                                 signals_samples.append(
@@ -3941,6 +4063,11 @@ class MDF:
 
             .. versionadded:: 8.1.0
 
+        columnar_storage : bool, default False
+            Use columnar storage if MDF version is at least 4.20
+
+            .. versionadded:: 9.0.0
+
         Returns
         -------
         stacked : MDF
@@ -4019,11 +4146,11 @@ class MDF:
             if mdf_index == 0:
                 version = validate_version_argument(version)
 
-                kwargs = dict(mdf._mdf._kwargs)  # type: ignore[assignment]
+                kwargs = {**mdf._mdf._kwargs, **kwargs}  # type: ignore[assignment]
 
                 stacked = MDF(
                     version=version,
-                    **mdf._mdf._kwargs.copy(),
+                    **kwargs,
                 )
 
                 stacked.configure(from_other=mdf)
@@ -4137,7 +4264,7 @@ class MDF:
         for index in self.virtual_groups:
             channels = [
                 (None, gp_index, ch_index)
-                for gp_index, channel_indexes in self.included_channels(index)[index].items()
+                for gp_index, channel_indexes in self.included_channels(index, minimal=False)[index].items()
                 for ch_index in channel_indexes
             ]
 
@@ -4315,7 +4442,7 @@ class MDF:
 
         version : str, optional
             New MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10',
-            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20'); default is None
+            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20', '4.30'); default is None
             and in this case the original file version is used.
 
         time_from_zero : bool, default False
@@ -4445,8 +4572,7 @@ class MDF:
         if time_from_zero and len(raster):
             delta = raster[0]
             new_raster = raster - delta
-            t_epoch = self.header.start_time.timestamp() + delta
-            mdf.header.start_time = datetime.fromtimestamp(t_epoch)
+            _copy_start_time(self.header, mdf.header, delta)
         else:
             new_raster = None
             _copy_start_time(self.header, mdf.header)
@@ -4461,13 +4587,15 @@ class MDF:
             if not channels:
                 continue
 
-            sigs = self.select(channels, raw=True)
+            sigs = self.select(channels, raw=True, copy_master=False)
 
+            index_cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] = {}
             sigs = [
                 sig.interp(
                     raster,
                     integer_interpolation_mode=integer_interpolation_mode,
                     float_interpolation_mode=float_interpolation_mode,
+                    index_cache=index_cache,
                 )
                 for sig in sigs
             ]
@@ -4625,18 +4753,16 @@ class MDF:
         for virtual_group, groups in virtual_groups.items():
             group_index = virtual_group
             grp = self._mdf.groups[group_index]
-            if grp.data_location != v4c.LOCATION_ORIGINAL_FILE:
+
+            blocks = grp.data_blocks
+            record_size = grp.record_size()
+            file_limit = self._mdf.file_limit if grp.data_location == v4c.LOCATION_ORIGINAL_FILE else None
+            if not validate_blocks(blocks, record_size, file_limit):
                 return self._select_fallback(
                     channels, record_offset, raw, copy_master, ignore_value2text_conversions, record_count, validate
                 )
 
-            blocks = grp.data_blocks
-            record_size = grp.channel_group.samples_byte_nr + grp.channel_group.invalidation_bytes_nr
-            if not validate_blocks(blocks, record_size):
-                return self._select_fallback(
-                    channels, record_offset, raw, copy_master, ignore_value2text_conversions, record_count, validate
-                )
-            cycles_nr = grp.channel_group.cycles_nr
+            cycles_nr = grp.cycles()
             channel_indexes = groups[group_index]
 
             pairs = [(group_index, ch_index) for ch_index in channel_indexes]
@@ -4651,13 +4777,8 @@ class MDF:
             master_dtype, byte_size, byte_offset, master_bit_offset = typing.cast(
                 tuple[np.dtype[Any], int, int, int], grp.channels[master_index].record_info
             )
-            signals = [
-                (
-                    byte_offset, 
-                    byte_size, 
-                    master_channel.pos_invalidation_bit if master_channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT else -1
-                )
-            ]
+            # the master invalidation bits are not used
+            signals = [(byte_offset, byte_size, -1)]
 
             for ch_index in channel_indexes:
                 channel = grp.channels[ch_index]
@@ -4666,6 +4787,11 @@ class MDF:
                     (info := channel.record_info) is NoRecordInfo
                     or channel.signal_data
                     or channel.composition
+                    # the regular path warns about an invalidation bit outside the invalidation bytes
+                    or (
+                        channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT
+                        and 0 < grp.channel_group.invalidation_bytes_nr * 8 <= channel.pos_invalidation_bit
+                    )
                 ):
                     return self._select_fallback(
                         channels, record_offset, raw, copy_master, ignore_value2text_conversions, record_count, validate
@@ -4676,14 +4802,27 @@ class MDF:
                         (
                             byte_offset, 
                             byte_size, 
-                            channel.pos_invalidation_bit if channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT else -1
+                            channel.pos_invalidation_bit
+                            if channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT and not self._mdf._ignore_invalidation_bits
+                            else -1
                         )
                     )
 
-            if grp.data_location == v4c.LOCATION_ORIGINAL_FILE:
+            file_name = ""
+            if grp.data_location == v4c.LOCATION_ORIGINAL_FILE and self._mdf._mapped_file is not None:
                 file_name = self._mdf._mapped_file.name
-            else:
+            elif grp.data_location == v4c.LOCATION_TEMPORARY_FILE:
                 file_name = self._mdf._tempfile.name
+
+            # the native reader opens the file by name
+            if not os.path.isabs(file_name):
+                return self._select_fallback(
+                    channels, record_offset, raw, copy_master, ignore_value2text_conversions, record_count, validate
+                )
+
+            if grp.data_location == v4c.LOCATION_TEMPORARY_FILE and sys.platform != "win32":
+                # the native reader must see buffered writes, the Windows temporary file is unbuffered
+                self._mdf._tempfile.flush()
 
             raw_and_invalidation = get_channel_raw_bytes_complete(
                 blocks,
@@ -4749,7 +4888,10 @@ class MDF:
                 ch_index = pair[-1]
                 channel = grp.channels[ch_index]
                 channel_dtype, byte_size, byte_offset, bit_offset = channel.record_info
-                vals = np.frombuffer(raw_data, dtype=channel_dtype)
+                if channel.bit_count:
+                    vals = np.frombuffer(raw_data, dtype=channel_dtype)
+                else:
+                    vals = np.arange(len(master))
 
                 data_type = channel.data_type
 
@@ -4780,6 +4922,9 @@ class MDF:
                         view = f"{channel_dtype.byteorder}i{vals.itemsize}"
                         if np.dtype(view) != vals.dtype:
                             vals = vals.view(view)
+
+                if channel.bit_count == 1 and self._mdf._single_bit_uint_as_bool:
+                    vals = np.array(vals, dtype=bool)
 
                 conversion = channel.conversion
                 unit = (conversion and conversion.unit) or channel.unit
@@ -4833,6 +4978,14 @@ class MDF:
                     encoding=None,
                     group_index=group_index,
                     channel_index=ch_index,
+                    limits=(
+                        (channel.lower_limit, channel.upper_limit) if channel.flags & v4c.FLAG_CN_LIMIT_RANGE else None
+                    ),
+                    extended_limits=(
+                        (channel.lower_ext_limit, channel.upper_ext_limit)
+                        if channel.flags & v4c.FLAG_CN_EXTENDED_LIMIT_RANGE
+                        else None
+                    ),
                 )
 
         indexes = []
@@ -4843,10 +4996,6 @@ class MDF:
             indexes.append(self._mdf._validate_channel_selection(*item))
 
         signals = [output_signals[pair] for pair in indexes]
-
-        if copy_master:
-            for signal in signals:
-                signal.timestamps = signal.timestamps.copy()
 
         for signal in signals:
             if (isinstance(raw, dict) and not raw.get(signal.name, __default__)) or not raw:
@@ -4864,6 +5013,17 @@ class MDF:
         if validate:
             signals = [sig.validate(copy=False) for sig in signals]
 
+        # float64 like get_master, after validate and once per shared master
+        converted = {}
+        for signal in signals:
+            timestamps = signal.timestamps
+            if copy_master:
+                signal.timestamps = timestamps.astype(np.float64)
+            else:
+                if id(timestamps) not in converted:
+                    converted[id(timestamps)] = timestamps, timestamps.astype(np.float64, copy=False)
+                signal.timestamps = converted[id(timestamps)][1]
+
         for signal, channel in zip(signals, channels, strict=False):
             if isinstance(channel, str):
                 signal.name = channel
@@ -4880,6 +5040,14 @@ class MDF:
             unique.add(obj_id)
 
         return signals
+
+    def _is_converted_structure(self, signal: Signal) -> bool:
+        # structure members keep their conversions in the field metadata, array
+        # channels have no structure dtype and are converted with their own conversion
+        return (
+            has_conversion(signal.samples.dtype)
+            and self._mdf.groups[signal.group_index].channels[signal.channel_index].dtype.names is not None
+        )
 
     def _select_fallback(
         self,
@@ -5058,6 +5226,14 @@ class MDF:
 
                 current_pos = next_pos
 
+            # the data blocks can hold fewer records than the channel group cycle count
+            if signals and current_pos < cycles:
+                master = master[:current_pos]
+                for signal in signals:
+                    signal.samples = signal.samples[:current_pos]
+                    if signal.invalidation_bits is not None:
+                        signal.invalidation_bits = signal.invalidation_bits[:current_pos]
+
             for signal, pair in zip(signals, pairs, strict=False):
                 signal.timestamps = master
                 output_signals[pair] = signal
@@ -5090,6 +5266,10 @@ class MDF:
                         signal.samples, ignore_value2text_conversions=ignore_value2text_conversions
                     )
                     signal.samples = samples
+                elif self._is_converted_structure(signal):
+                    signal.samples = convert(
+                        signal.samples, ignore_value2text_conversions=ignore_value2text_conversions
+                    )
 
                 signal.conversion = None
                 if signal.samples.dtype.kind == "S" and (signal.encoding is None or conversion is not None):
@@ -5672,6 +5852,10 @@ class MDF:
         if channels:
             mdf = self.filter(channels)
 
+            # a raster channel outside of the selection is not in the filtered copy
+            if isinstance(raster, str) and raster not in mdf.channels_db:
+                raster = self._mdf.get(raster, raw=True, ignore_invalidation_bits=True).timestamps
+
             result = mdf.iter_to_dataframe(
                 raster=raster,
                 time_from_zero=time_from_zero,
@@ -5697,8 +5881,19 @@ class MDF:
 
             self._mdf._set_temporary_master(None)
 
+            # in MDF 4 a stored time channel without data bytes has no samples, as in get
             masters = {
-                index: self._mdf.get_master(index) for index in self.virtual_groups if not self._is_vlsd_group(index)
+                index: (
+                    self._mdf.get_master(index)
+                    if self.version < "4.00"
+                    or self.groups[index].channel_group.samples_byte_nr
+                    or index not in self.masters_db
+                    or self.groups[index].channels[self.masters_db[index]].channel_type
+                    == v4c.CHANNEL_TYPE_VIRTUAL_MASTER
+                    else np.array([], dtype="<f8")
+                )
+                for index in self.virtual_groups
+                if not self._is_vlsd_group(index)
             }
 
             if raster is not None:
@@ -5761,7 +5956,7 @@ class MDF:
 
                     channels = [
                         (None, gp_index, ch_index)
-                        for gp_index, channel_indexes in self.included_channels(group_index)[group_index].items()
+                        for gp_index, channel_indexes in self.included_channels(group_index, minimal=False)[group_index].items()
                         for ch_index in channel_indexes
                     ]
                     signals = self.select(
@@ -5777,12 +5972,17 @@ class MDF:
                         continue
 
                     group_master = signals[0].timestamps
+                    # the data blocks can hold no records although the cycle count is not 0
+                    if not len(group_master):
+                        if empty_channels == "skip":
+                            continue
+                        group_master = master
 
                     for sig in signals:
                         if len(sig) == 0:
                             if empty_channels == "zeros":
                                 sig.samples = np.zeros(
-                                    len(master) if virtual_group.cycles_nr == 0 else virtual_group.cycles_nr,
+                                    len(master) if virtual_group.cycles_nr == 0 else len(group_master),
                                     dtype=sig.samples.dtype,
                                 )
                                 sig.timestamps = master if virtual_group.cycles_nr == 0 else group_master
@@ -5795,6 +5995,10 @@ class MDF:
                                     signal.samples, ignore_value2text_conversions=ignore_value2text_conversions
                                 )
                                 signal.samples = samples
+                            elif self._is_converted_structure(signal):
+                                signal.samples = convert(
+                                    signal.samples, ignore_value2text_conversions=ignore_value2text_conversions
+                                )
 
                             signal.conversion = None
                             if signal.samples.dtype.kind == "S":
@@ -5806,12 +6010,15 @@ class MDF:
                         if len(sig) == 0:
                             if empty_channels == "zeros":
                                 sig.samples = np.zeros(
-                                    len(master) if virtual_group.cycles_nr == 0 else virtual_group.cycles_nr,
+                                    len(master) if virtual_group.cycles_nr == 0 else len(group_master),
                                     dtype=sig.samples.dtype,
                                 )
                                 sig.timestamps = master if virtual_group.cycles_nr == 0 else group_master
 
                         signals[s_index] = sig
+
+                    # signals without samples cannot be cut to the range of the group master
+                    signals = [sig for sig in signals if len(sig)]
 
                     if use_interpolation:
                         same_master = np.array_equal(master, group_master)
@@ -5821,12 +6028,14 @@ class MDF:
 
                         cycles = len(group_master)
 
+                        index_cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] = {}
                         signals = [
                             (
                                 signal.interp(
                                     master,
                                     integer_interpolation_mode=self._mdf._integer_interpolation,
                                     float_interpolation_mode=self._mdf._float_interpolation,
+                                    index_cache=index_cache if len(signal) == cycles else None,
                                 )
                                 if not same_master or len(signal) != cycles
                                 else signal
@@ -5859,8 +6068,18 @@ class MDF:
                             index = pd.Index(group_master, tupleize_cols=False)
 
                             for sig in signals:
-                                sig.samples = sig.samples[idx]
-                                sig.timestamps = sig.timestamps[idx]
+                                if len(sig) == len(diffs):
+                                    sig.samples = sig.samples[idx]
+                                    sig.timestamps = sig.timestamps[idx]
+                                else:
+                                    sig_diffs = np.diff(sig.timestamps, prepend=-np.inf) > 0
+                                    if not np.all(sig_diffs):
+                                        sig_idx = np.argwhere(sig_diffs).flatten()
+                                        sig.samples = sig.samples[sig_idx]
+                                        sig.timestamps = sig.timestamps[sig_idx]
+
+                    if not signals:
+                        continue
 
                     size = len(index)
                     for sig in signals:
@@ -6151,6 +6370,10 @@ class MDF:
         if channels is not None:
             mdf = self.filter(channels)
 
+            # a raster channel outside of the selection is not in the filtered copy
+            if isinstance(raster, str) and raster not in mdf.channels_db:
+                raster = self._mdf.get(raster).timestamps
+
             result = mdf.to_dataframe(
                 raster=raster,
                 time_from_zero=time_from_zero,
@@ -6192,8 +6415,19 @@ class MDF:
             master = raster
 
         else:
+            # in MDF 4 a stored time channel without data bytes has no samples, as in get
             masters = {
-                index: self._mdf.get_master(index) for index in self.virtual_groups if not self._is_vlsd_group(index)
+                index: (
+                    self._mdf.get_master(index)
+                    if self.version < "4.00"
+                    or self.groups[index].channel_group.samples_byte_nr
+                    or index not in self.masters_db
+                    or self.groups[index].channels[self.masters_db[index]].channel_type
+                    == v4c.CHANNEL_TYPE_VIRTUAL_MASTER
+                    else np.array([], dtype="<f8")
+                )
+                for index in self.virtual_groups
+                if not self._is_vlsd_group(index)
             }
 
             if masters:
@@ -6227,7 +6461,7 @@ class MDF:
 
             channels = [
                 (None, gp_index, ch_index)
-                for gp_index, channel_indexes in self.included_channels(virtual_group_index)[
+                for gp_index, channel_indexes in self.included_channels(virtual_group_index, minimal=False)[
                     virtual_group_index
                 ].items()
                 for ch_index in channel_indexes
@@ -6240,12 +6474,17 @@ class MDF:
                 continue
 
             group_master = signals[0].timestamps
+            # the data blocks can hold no records although the cycle count is not 0
+            if not len(group_master):
+                if empty_channels == "skip":
+                    continue
+                group_master = master
 
             for sig in signals:
                 if len(sig) == 0:
                     if empty_channels == "zeros":
                         sig.samples = np.zeros(
-                            len(master) if virtual_group.cycles_nr == 0 else virtual_group.cycles_nr,
+                            len(master) if virtual_group.cycles_nr == 0 else len(group_master),
                             dtype=sig.samples.dtype,
                         )
                         sig.timestamps = master if virtual_group.cycles_nr == 0 else group_master
@@ -6258,6 +6497,10 @@ class MDF:
                             signal.samples, ignore_value2text_conversions=ignore_value2text_conversions
                         )
                         signal.samples = samples
+                    elif self._is_converted_structure(signal):
+                        signal.samples = convert(
+                            signal.samples, ignore_value2text_conversions=ignore_value2text_conversions
+                        )
 
                     signal.conversion = None
                     if signal.samples.dtype.kind == "S":
@@ -6269,7 +6512,7 @@ class MDF:
                 if len(sig) == 0:
                     if empty_channels == "zeros":
                         sig.samples = np.zeros(
-                            len(master) if virtual_group.cycles_nr == 0 else virtual_group.cycles_nr,
+                            len(master) if virtual_group.cycles_nr == 0 else len(group_master),
                             dtype=sig.samples.dtype,
                         )
                         sig.timestamps = master if virtual_group.cycles_nr == 0 else group_master
@@ -6284,12 +6527,14 @@ class MDF:
 
                 cycles = len(group_master)
 
+                index_cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] = {}
                 signals = [
                     (
                         signal.interp(
                             master,
                             integer_interpolation_mode=self._mdf._integer_interpolation,
                             float_interpolation_mode=self._mdf._float_interpolation,
+                            index_cache=index_cache if len(signal) == cycles else None,
                         )
                         if not same_master or len(signal) != cycles
                         else signal
@@ -6330,8 +6575,15 @@ class MDF:
                         index = pd.Index(group_master, tupleize_cols=False)
 
                     for sig in signals:
-                        sig.samples = sig.samples[idx]
-                        sig.timestamps = sig.timestamps[idx]
+                        if len(sig) == len(diffs):
+                            sig.samples = sig.samples[idx]
+                            sig.timestamps = sig.timestamps[idx]
+                        else:
+                            sig_diffs = np.diff(sig.timestamps, prepend=-np.inf) > 0
+                            if not np.all(sig_diffs):
+                                sig_idx = np.argwhere(sig_diffs).flatten()
+                                sig.samples = sig.samples[sig_idx]
+                                sig.timestamps = sig.timestamps[sig_idx]
             else:
                 if use_polars:
                     index = group_master
@@ -6494,6 +6746,7 @@ class MDF:
         ignore_value2text_conversion: bool = True,
         prefix: str = "",
         progress: Callable[[int, int], None] | Any | None = None,
+        columnar_storage: bool = False,
     ) -> "MDF":
         """Extract all possible CAN signals using the provided databases.
 
@@ -6526,6 +6779,11 @@ class MDF:
             names in the output file.
 
             .. versionadded:: 6.3.0
+
+        columnar_storage : bool, default False
+            Use columnar storage in the output MDF if the version is >= 4.20
+
+            .. versionadded:: 9.0.0
 
 
         Returns
@@ -6564,6 +6822,7 @@ class MDF:
             version=version,
             password=self._mdf._password,
             use_display_names=True,
+            columnar_storage=columnar_storage,
         )
 
         if not isinstance(out._mdf, mdf_v4.MDF4):
@@ -6674,7 +6933,7 @@ class MDF:
             Maximum plausible exponent used for the timestamps float values.
         version : str, optional
             New MDF file version from ('2.00', '2.10', '2.14', '3.00', '3.10',
-            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20'); default is None
+            '3.20', '3.30', '4.00', '4.10', '4.11', '4.20', '4.30'); default is None
             and in this case the original file version is used.
 
         Returns

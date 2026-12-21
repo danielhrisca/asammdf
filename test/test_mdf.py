@@ -810,12 +810,22 @@ class TestMDF(unittest.TestCase):
         for version in ("3.30", "4.10"):
             for position, layout in layouts.items():
                 with MDF(version=version) as mdf:
-                    for index in layout:
-                        if index is None:
-                            # channel group with only the master channel
-                            mdf.append(DataFrame(index=t))
-                        else:
-                            mdf.append(Signal(t * index, t, name=f"s{index}"))
+                    if version == "3.30":
+                        for index in layout:
+                            if index is None:
+                                # channel group with only the master channel
+                                mdf.append(DataFrame(index=t))
+                            else:
+                                mdf.append(Signal(t * index, t, name=f"s{index}"))
+                    else:
+                        for index in layout:
+                            gp_index = mdf.append(Signal(t, t, name=f"s{index}"))
+            
+                            if index is None:
+                                # set the channel as not priamry so it does not get saved
+                                ch = mdf.groups[gp_index].channels[1]
+                                mdf.groups[gp_index].channels._channels[1] = ch, False
+
                     path = mdf.save(Path(TestMDF.tempdir.name) / f"stack_{position}", overwrite=True)
 
                 names = [f"s{index}" for index in layout if index is not None]
@@ -919,6 +929,39 @@ class TestMDF(unittest.TestCase):
 
         mdf.close()
 
+    def test_to_dataframe_raster_channel_outside_selection(self) -> None:
+        timestamps = np.arange(6, dtype="f8") * 0.5
+        mdf = MDF()
+        invalidation_bits = np.array([0, 1, 0, 0, 1, 0], dtype=bool)
+        for name, delay in (("a", 0.0), ("b", 0.1), ("c", 0.2)):
+            mdf.append(
+                Signal(
+                    samples=np.arange(6, dtype="f8"),
+                    timestamps=timestamps + delay,
+                    name=name,
+                    invalidation_bits=invalidation_bits if name == "b" else None,
+                )
+            )
+
+        expected = mdf.to_dataframe(raster="b")
+        self.assertEqual(len(expected), 4)
+        self.assertTrue(mdf.to_dataframe(channels=["a", "c"], raster="b").equals(expected[["a", "c"]]))
+
+        expected_chunk = next(mdf.iter_to_dataframe(raster="b"))
+        self.assertEqual(len(expected_chunk), 6)
+        chunks = list(mdf.iter_to_dataframe(channels=["a", "c"], raster="b"))
+        self.assertEqual(len(chunks), 1)
+        self.assertTrue(chunks[0].equals(expected_chunk[["a", "c"]]))
+
+        self.assertTrue(mdf.get_group(0, raster="b").equals(expected[["a"]]))
+
+        # a channel name in two groups is looked up in the selection first
+        mdf.append(Signal(samples=np.arange(6, dtype="f8"), timestamps=timestamps * 2 + 0.3, name="b"))
+        df = mdf.get_group(1, raster="b")
+        self.assertTrue(np.allclose(df.index, timestamps[~invalidation_bits]))
+
+        mdf.close()
+
     def test_to_dataframe_index_without_inplace(self) -> None:
         mdf = MDF()
         mdf.append(Signal(samples=np.arange(10, dtype="f8"), timestamps=np.arange(10, 20, dtype="f8"), name="Signal"))
@@ -934,6 +977,37 @@ class TestMDF(unittest.TestCase):
 
         self.assertEqual(mdf.to_dataframe().index.tolist(), np.arange(10, dtype="f8").tolist())
         mdf.close()
+
+    def test_to_dataframe_invalidation_with_duplicate_timestamps(self) -> None:
+        cases = [
+            (
+                np.array([0.0, 1.0, 1.0, 2.0, 3.0]),
+                np.array([False, True, False, False, False]),
+                [10.0, 30.0, 40.0, 50.0],
+            ),
+            (
+                np.array([0.0, 1.0, 1.0, 2.0, 3.0]),
+                np.array([False, False, False, False, True]),
+                [10.0, 20.0, 40.0, np.nan],
+            ),
+            (
+                np.array([0.0, 1.0, 2.0, 3.0, 3.0]),
+                np.array([False, True, False, False, False]),
+                [10.0, np.nan, 30.0, 40.0],
+            ),
+        ]
+        samples = np.array([10.0, 20.0, 30.0, 40.0, 50.0])
+
+        for idx, (ts, inv, exp_vals) in enumerate(cases):
+            with self.subTest(case=idx):
+                with MDF() as mdf:
+                    mdf.append(Signal(samples=samples, timestamps=ts, name="sig", invalidation_bits=inv))
+                    df = mdf.to_dataframe(use_interpolation=False)
+                    iter_df = concat(list(mdf.iter_to_dataframe(use_interpolation=False)))
+                self.assertEqual(df.index.tolist(), [0.0, 1.0, 2.0, 3.0])
+                np.testing.assert_allclose(df["sig"].to_numpy(), exp_vals, equal_nan=True)
+                dedup_iter = iter_df[~iter_df.index.duplicated(keep="first")]
+                np.testing.assert_allclose(dedup_iter["sig"].to_numpy(), exp_vals, equal_nan=True)
 
     def test_search(self) -> None:
         sigs = [

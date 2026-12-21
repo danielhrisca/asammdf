@@ -2312,6 +2312,9 @@ class Plot(QtWidgets.QWidget):
 
         channel["y_range"] = [float(e) for e in sig.y_range]
         channel["origin_uuid"] = str(sig.origin_uuid)
+        if self.mdf is not None:
+            if alias := next((alias for alias in sig.display_names if len(self.mdf.whereis(alias)) == 1), None):
+                channel["display_name"] = alias
 
         if sig.flags & Signal.Flags.user_defined_conversion:
             channel["conversion"] = to_dict(sig.conversion)

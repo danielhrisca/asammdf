@@ -58,7 +58,6 @@ from .utils import (
     FileLike,
     fmt_to_datatype_v3,
     get_fmt_v3,
-    get_text_v3,
     is_file_like,
     MdfException,
     NamedTemporaryFile,
@@ -461,7 +460,7 @@ class MDF3(MDF_Common[Group]):
 
         else:
             record_id = group.channel_group.record_id
-            cg_size = group.record_size
+            cg_size = group.record_size_map
             if group.data_group.record_id_len <= 2:
                 record_id_nr = group.data_group.record_id_len
             else:
@@ -708,6 +707,7 @@ class MDF3(MDF_Common[Group]):
                         continue
 
                     if self._remove_source_from_channel_names:
+                        # Strip a trailing source suffix, as in "Speed\XCP3".
                         new_ch.name = new_ch.name.split("\\", 1)[0]
                         new_ch.display_names = {
                             _name.split("\\", 1)[0]: val for _name, val in new_ch.display_names.items()
@@ -768,7 +768,7 @@ class MDF3(MDF_Common[Group]):
                 record_size += record_id_nr
                 total_size += record_size * cycles_nr
 
-                grp.record_size = cg_size
+                grp.record_size_map = cg_size
 
             for grp in new_groups:
                 grp.data_location = v23c.LOCATION_ORIGINAL_FILE
@@ -1153,7 +1153,7 @@ class MDF3(MDF_Common[Group]):
                 if names in (canopen_time_fields, canopen_date_fields):
                     sig_type = v23c.SIGNAL_TYPE_CANOPEN
                 elif names[0] != sig.name:
-                    sig_type = v23c.SIGNAL_TYPE_STRUCTURE_COMPOSITION
+                    sig_type = v23c.SIGNAL_TYPE_STRUCTURE
                 else:
                     sig_type = v23c.SIGNAL_TYPE_ARRAY
 
@@ -1266,7 +1266,7 @@ class MDF3(MDF_Common[Group]):
             # second, add the composed signals
             elif sig_type in (
                 v23c.SIGNAL_TYPE_CANOPEN,
-                v23c.SIGNAL_TYPE_STRUCTURE_COMPOSITION,
+                v23c.SIGNAL_TYPE_STRUCTURE,
             ):
                 new_dg_cntr = len(self.groups)
                 new_gp = Group(DataGroup(), version=3)
@@ -1352,13 +1352,17 @@ class MDF3(MDF_Common[Group]):
 
                     # conversions for channel
 
-                    cc_kargs = {
-                        "conversion_type": v23c.CONVERSION_TYPE_NONE,
-                        "unit": signal.unit.encode("latin-1"),
-                        "min_phy_value": 0,
-                        "max_phy_value": 0,
-                    }
-                    cc_block = ChannelConversion(**cc_kargs)
+                    metadata = samples.dtype.metadata or samples.dtype.base.metadata or {}
+                    if member_conversion := metadata.get("conversion"):
+                        cc_block = conversion_transfer(member_conversion)
+                    else:
+                        cc_kargs = {
+                            "conversion_type": v23c.CONVERSION_TYPE_NONE,
+                            "unit": signal.unit.encode("latin-1"),
+                            "min_phy_value": 0,
+                            "max_phy_value": 0,
+                        }
+                        cc_block = ChannelConversion(**cc_kargs)
 
                     # source for channel
                     if signal.source:
@@ -1521,8 +1525,18 @@ class MDF3(MDF_Common[Group]):
                 component_samples: list[NDArray[Any]] = []
                 if names:
                     samples = signal.samples[names[0]]
+                    # the array conversion is kept in the metadata of its field
+                    field_dtype = signal.samples.dtype[names[0]]
+                    metadata = field_dtype.metadata or field_dtype.base.metadata or {}
+                    array_conversion = metadata.get("conversion")
                 else:
                     samples = signal.samples
+                    array_conversion = None
+
+                conversion = None
+                if array_conversion or unit:
+                    conversion = conversion_transfer(array_conversion)
+                    conversion.unit = unit
 
                 shape = samples.shape[1:]
                 dims = [list(range(size)) for size in shape]
@@ -1660,6 +1674,7 @@ class MDF3(MDF_Common[Group]):
                     channel.index = new_ch_cntr
                     channel.name = name
                     channel.source = new_source
+                    channel.conversion = conversion
                     new_gp_channels.append(channel)
 
                     size = s_size
@@ -2317,7 +2332,7 @@ class MDF3(MDF_Common[Group]):
             # second, add the composed signals
             elif sig_type in (
                 v23c.SIGNAL_TYPE_CANOPEN,
-                v23c.SIGNAL_TYPE_STRUCTURE_COMPOSITION,
+                v23c.SIGNAL_TYPE_STRUCTURE,
             ):
                 new_group_offset += 1
                 new_gp = self.groups[index + new_group_offset]
@@ -3509,7 +3524,7 @@ class MDF3(MDF_Common[Group]):
             group = self.groups[groups[0][0]]
 
             record_id_nr = group.data_group.record_id_len
-            cg_size = group.record_size
+            cg_size = group.record_size_map
 
             for info in group.data_blocks:
                 address, size, block_size, block_type, param = (
@@ -3640,6 +3655,7 @@ class MDF3(MDF_Common[Group]):
 
         return result
 
+    @mdf_common.drops_temporary_master
     def _yield_selected_signals(
         self,
         index: int,

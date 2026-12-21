@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 import asammdf.mdf as mdf_module
 
-from ...blocks.utils import extract_xml_comment, Terminated
+from ...blocks.utils import CHANNEL_GROUP, extract_xml_comment, Terminated
 from ...blocks.v2_v3_blocks import HeaderBlock as HeaderBlockV3
 from ...blocks.v4_blocks import HeaderBlock as HeaderBlockV4
 from ...blocks.v4_constants import (
@@ -215,15 +215,18 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
         if sender is self.concatenate_format:
             self.concatenate_compression.clear()
             self.concatenate_compression.addItems(options)
+            self.concatenate_columnar_storage.setEnabled(format and format >= "4.20")
         elif sender is self.stack_format:
             self.stack_compression.clear()
             self.stack_compression.addItems(options)
+            self.stack_columnar_storage.setEnabled(format and format >= "4.20")
         elif sender is self.extract_bus_format:
             self.extract_bus_compression.clear()
             self.extract_bus_compression.addItems(options)
+            self.extract_bus_columnar_storage.setEnabled(format and format >= "4.20")
         elif sender is self.mdf_version:
             self.mdf_compression.clear()
-            self.mdf_compression.addItems(options)
+            self.mdf_columnar_storage.setEnabled(format and format >= "4.20")
 
     def set_raster_type(self, event=None):
         if self.raster_type_channel.isChecked():
@@ -332,6 +335,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                 database_files["LIN"].append((widget.database.text(), widget.bus.currentIndex()))
 
         compression = self.extract_bus_compression.currentIndex()
+        columnar_storage = self.extract_bus_columnar_storage.isChecked()
 
         count = self.files_list.count()
 
@@ -345,11 +349,13 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
 
         self._progress.run_thread_with_progress(
             target=self.extract_bus_logging_thread,
-            args=(source_files, database_files, count, compression, version),
+            args=(source_files, database_files, count, compression, version, columnar_storage),
             kwargs={},
         )
 
-    def extract_bus_logging_thread(self, source_files, database_files, count, compression, version, progress):
+    def extract_bus_logging_thread(
+        self, source_files, database_files, count, compression, version, columnar_storage, progress
+    ):
         progress.signals.setWindowIcon.emit("down")
         progress.signals.setWindowTitle.emit("Extract Bus logging from measurements")
         progress.signals.setLabelText.emit(f'Extracting Bus logging from "{count}" files')
@@ -374,6 +380,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                 version=version,
                 prefix=self.prefix.text().strip(),
                 progress=progress,
+                columnar_storage=columnar_storage,
             )
 
             bus_call_info = dict(mdf.last_call_info)
@@ -699,6 +706,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
 
         sync = self.concatenate_sync.checkState() == QtCore.Qt.CheckState.Checked
         add_samples_origin = self.concatenate_add_samples_origin.checkState() == QtCore.Qt.CheckState.Checked
+        columnar_storage = self.concatenate_columnar_storage.checkState() == QtCore.Qt.CheckState.Checked
 
         split = self.concatenate_split.checkState() == QtCore.Qt.CheckState.Checked
         if split:
@@ -743,6 +751,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                 add_samples_origin,
                 split_size,
                 compression,
+                columnar_storage,
             ),
             kwargs={},
         )
@@ -756,6 +765,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
         add_samples_origin,
         split_size,
         compression,
+        columnar_storage,
         progress,
     ):
         progress.signals.setWindowIcon.emit("plus")
@@ -772,6 +782,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                 sync=sync,
                 add_samples_origin=add_samples_origin,
                 progress=progress,
+                columnar_storage=columnar_storage,
             )
         finally:
             for file in files:
@@ -801,6 +812,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
         add_samples_origin,
         split_size,
         compression,
+        columnar_storage,
         progress,
     ):
         progress.signals.setWindowIcon.emit("stack")
@@ -816,6 +828,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
             sync=sync,
             add_samples_origin=add_samples_origin,
             progress=progress,
+            columnar_storage=columnar_storage,
         )
 
         mdf.configure(write_fragment_size=split_size)
@@ -859,6 +872,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
 
         sync = self.stack_sync.checkState() == QtCore.Qt.CheckState.Checked
         add_samples_origin = self.stack_add_samples_origin.checkState() == QtCore.Qt.CheckState.Checked
+        columnar_storage = self.stack_columnar_storage.checkState() == QtCore.Qt.CheckState.Checked
 
         split = self.stack_split.checkState() == QtCore.Qt.CheckState.Checked
         if split:
@@ -903,6 +917,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                 add_samples_origin,
                 split_size,
                 compression,
+                columnar_storage,
             ),
             kwargs={},
         )
@@ -960,7 +975,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
             iterator += 1
 
             group, index = item.entry
-            if index == 0xFFFFFFFFFFFFFFFF:
+            if index == CHANNEL_GROUP:
                 continue
 
             if item.checkState(0) == QtCore.Qt.CheckState.Checked:
@@ -1133,7 +1148,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
 
                 if widget.mode == "Internal file structure":
                     while item := iterator.value():
-                        if item.entry[1] != 0xFFFFFFFFFFFFFFFF:
+                        if item.entry[1] != CHANNEL_GROUP:
                             if item.checkState(0) == QtCore.Qt.CheckState.Checked:
                                 signals.add(item.entry)
 
@@ -1172,7 +1187,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                     items = []
 
                     for i, group in enumerate(mdf.groups):
-                        entry = i, 0xFFFFFFFFFFFFFFFF
+                        entry = i, CHANNEL_GROUP
 
                         channel_group = MinimalTreeItem(entry, origin_uuid=uuid)
 
@@ -1269,8 +1284,9 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
             new = {
                 "mdf_version": self.mdf_version.currentText(),
                 "mdf_compression": self.mdf_compression.currentIndex(),
-                "mdf_split": self.mdf_split.checkState() == QtCore.Qt.CheckState.Checked,
+                "mdf_split": self.mdf_split.isChecked(),
                 "mdf_split_size": self.mdf_split_size.value() * 1024 * 1024,
+                "mdf_columnar_storage": self.mdf_columnar_storage.isChecked(),
             }
 
         elif output_format == "MAT":
@@ -1569,6 +1585,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                     result = mdf.convert(
                         version=version,
                         progress=progress,
+                        columnar_storage=opts.mdf_columnar_storage
                     )
 
                     mdf.close()
@@ -1933,6 +1950,7 @@ MultiRasterSeparator;&
         self.mdf_compression.currentTextChanged.connect(self.store_export_setttings)
         self.mdf_split.checkStateChanged.connect(self.store_export_setttings)
         self.mdf_split_size.valueChanged.connect(self.store_export_setttings)
+        self.mdf_columnar_storage.checkStateChanged.connect(self.store_export_setttings)
 
         self.single_time_base.checkStateChanged.connect(self.store_export_setttings)
         self.time_from_zero.checkStateChanged.connect(self.store_export_setttings)
@@ -1975,6 +1993,7 @@ MultiRasterSeparator;&
         self.mdf_compression.setCurrentText(self._settings.value("export_batch/MDF/compression", "transposed deflate"))
         self.mdf_split.setChecked(self._settings.value("export_batch/MDF/split_data_blocks", True, type=bool))
         self.mdf_split_size.setValue(self._settings.value("export_batch/MDF/split_size", 4, type=int))
+        self.mdf_columnar_storage.setChecked(self._settings.value("export_batch/MDF/columnar_storage", False, type=bool))
 
         self.single_time_base.setChecked(self._settings.value("export_batch/HDF5/single_time_base", False, type=bool))
         self.time_from_zero.setChecked(self._settings.value("export_batch/HDF5/time_from_zero", False, type=bool))
@@ -2035,6 +2054,7 @@ MultiRasterSeparator;&
         self._settings.setValue("export_batch/MDF/compression", self.mdf_compression.currentText())
         self._settings.setValue("export_batch/MDF/split_data_blocks", self.mdf_split.isChecked())
         self._settings.setValue("export_batch/MDF/split_size", self.mdf_split_size.value())
+        self._settings.setValue("export_batch/MDF/columnar_storage", self.mdf_split.isChecked())
 
         self._settings.setValue("export_batch/HDF5/single_time_base", self.single_time_base.isChecked())
         self._settings.setValue("export_batch/HDF5/time_from_zero", self.time_from_zero.isChecked())

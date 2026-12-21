@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'batch_widget.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.7.3
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -58,39 +58,6 @@ class Ui_batch_widget(object):
 
         self.gridLayout_7.addWidget(self.concatenate_format, 2, 1, 1, 2)
 
-        self.label_10 = QLabel(self.concatenate_tab)
-        self.label_10.setObjectName(u"label_10")
-
-        self.gridLayout_7.addWidget(self.label_10, 6, 0, 1, 1)
-
-        self.label_11 = QLabel(self.concatenate_tab)
-        self.label_11.setObjectName(u"label_11")
-
-        self.gridLayout_7.addWidget(self.label_11, 2, 0, 1, 1)
-
-        self.verticalSpacer_4 = QSpacerItem(20, 2, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
-
-        self.gridLayout_7.addItem(self.verticalSpacer_4, 8, 1, 1, 1)
-
-        self.concatenate_split_size = QDoubleSpinBox(self.concatenate_tab)
-        self.concatenate_split_size.setObjectName(u"concatenate_split_size")
-        self.concatenate_split_size.setMaximum(4.000000000000000)
-
-        self.gridLayout_7.addWidget(self.concatenate_split_size, 6, 1, 1, 2)
-
-        self.line_6 = QFrame(self.concatenate_tab)
-        self.line_6.setObjectName(u"line_6")
-        self.line_6.setFrameShape(QFrame.Shape.HLine)
-        self.line_6.setFrameShadow(QFrame.Shadow.Sunken)
-
-        self.gridLayout_7.addWidget(self.line_6, 7, 0, 1, 3)
-
-        self.concatenate_split = QCheckBox(self.concatenate_tab)
-        self.concatenate_split.setObjectName(u"concatenate_split")
-        self.concatenate_split.setChecked(True)
-
-        self.gridLayout_7.addWidget(self.concatenate_split, 5, 0, 1, 1)
-
         self.label_12 = QLabel(self.concatenate_tab)
         self.label_12.setObjectName(u"label_12")
 
@@ -102,16 +69,24 @@ class Ui_batch_widget(object):
 
         self.gridLayout_7.addWidget(self.concatenate_add_samples_origin, 1, 0, 1, 2)
 
-        self.concatenate_sync = QCheckBox(self.concatenate_tab)
-        self.concatenate_sync.setObjectName(u"concatenate_sync")
-        self.concatenate_sync.setChecked(True)
+        self.label_11 = QLabel(self.concatenate_tab)
+        self.label_11.setObjectName(u"label_11")
 
-        self.gridLayout_7.addWidget(self.concatenate_sync, 0, 0, 1, 2)
+        self.gridLayout_7.addWidget(self.label_11, 2, 0, 1, 1)
 
         self.concatenate_compression = QComboBox(self.concatenate_tab)
         self.concatenate_compression.setObjectName(u"concatenate_compression")
 
         self.gridLayout_7.addWidget(self.concatenate_compression, 4, 1, 1, 2)
+
+        self.horizontalSpacer_2 = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.gridLayout_7.addItem(self.horizontalSpacer_2, 11, 1, 1, 1)
+
+        self.label_10 = QLabel(self.concatenate_tab)
+        self.label_10.setObjectName(u"label_10")
+
+        self.gridLayout_7.addWidget(self.label_10, 7, 0, 1, 1)
 
         self.line_5 = QFrame(self.concatenate_tab)
         self.line_5.setObjectName(u"line_5")
@@ -120,17 +95,48 @@ class Ui_batch_widget(object):
 
         self.gridLayout_7.addWidget(self.line_5, 3, 0, 1, 3)
 
+        self.concatenate_split = QCheckBox(self.concatenate_tab)
+        self.concatenate_split.setObjectName(u"concatenate_split")
+        self.concatenate_split.setChecked(True)
+
+        self.gridLayout_7.addWidget(self.concatenate_split, 6, 0, 1, 1)
+
+        self.line_6 = QFrame(self.concatenate_tab)
+        self.line_6.setObjectName(u"line_6")
+        self.line_6.setFrameShape(QFrame.Shape.HLine)
+        self.line_6.setFrameShadow(QFrame.Shadow.Sunken)
+
+        self.gridLayout_7.addWidget(self.line_6, 8, 0, 1, 3)
+
+        self.concatenate_sync = QCheckBox(self.concatenate_tab)
+        self.concatenate_sync.setObjectName(u"concatenate_sync")
+        self.concatenate_sync.setChecked(True)
+
+        self.gridLayout_7.addWidget(self.concatenate_sync, 0, 0, 1, 2)
+
         self.concatenate_btn = QPushButton(self.concatenate_tab)
         self.concatenate_btn.setObjectName(u"concatenate_btn")
         icon = QIcon()
         icon.addFile(u":/plus.png", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         self.concatenate_btn.setIcon(icon)
 
-        self.gridLayout_7.addWidget(self.concatenate_btn, 10, 2, 1, 1)
+        self.gridLayout_7.addWidget(self.concatenate_btn, 11, 2, 1, 1)
 
-        self.horizontalSpacer_2 = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.concatenate_split_size = QDoubleSpinBox(self.concatenate_tab)
+        self.concatenate_split_size.setObjectName(u"concatenate_split_size")
+        self.concatenate_split_size.setMaximum(4.000000000000000)
 
-        self.gridLayout_7.addItem(self.horizontalSpacer_2, 10, 1, 1, 1)
+        self.gridLayout_7.addWidget(self.concatenate_split_size, 7, 1, 1, 2)
+
+        self.verticalSpacer_4 = QSpacerItem(20, 2, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+
+        self.gridLayout_7.addItem(self.verticalSpacer_4, 9, 1, 1, 1)
+
+        self.concatenate_columnar_storage = QCheckBox(self.concatenate_tab)
+        self.concatenate_columnar_storage.setObjectName(u"concatenate_columnar_storage")
+        self.concatenate_columnar_storage.setEnabled(False)
+
+        self.gridLayout_7.addWidget(self.concatenate_columnar_storage, 5, 0, 1, 3)
 
         self.gridLayout_7.setColumnStretch(1, 1)
         self.aspects.addTab(self.concatenate_tab, icon, "")
@@ -145,7 +151,7 @@ class Ui_batch_widget(object):
         self.scrollArea_3.setWidgetResizable(True)
         self.scrollAreaWidgetContents_3 = QWidget()
         self.scrollAreaWidgetContents_3.setObjectName(u"scrollAreaWidgetContents_3")
-        self.scrollAreaWidgetContents_3.setGeometry(QRect(0, 0, 715, 706))
+        self.scrollAreaWidgetContents_3.setGeometry(QRect(0, 0, 712, 704))
         self.horizontalLayout_2 = QHBoxLayout(self.scrollAreaWidgetContents_3)
         self.horizontalLayout_2.setSpacing(1)
         self.horizontalLayout_2.setObjectName(u"horizontalLayout_2")
@@ -348,26 +354,38 @@ class Ui_batch_widget(object):
         self.gridLayout_25.setSpacing(1)
         self.gridLayout_25.setObjectName(u"gridLayout_25")
         self.gridLayout_25.setContentsMargins(1, 1, 1, 1)
+        self.mdf_split_size = QDoubleSpinBox(self.MDF)
+        self.mdf_split_size.setObjectName(u"mdf_split_size")
+        self.mdf_split_size.setMaximum(4.000000000000000)
+
+        self.gridLayout_25.addWidget(self.mdf_split_size, 5, 1, 1, 1)
+
         self.mdf_split = QCheckBox(self.MDF)
         self.mdf_split.setObjectName(u"mdf_split")
         self.mdf_split.setChecked(True)
 
-        self.gridLayout_25.addWidget(self.mdf_split, 3, 0, 1, 2)
+        self.gridLayout_25.addWidget(self.mdf_split, 4, 0, 1, 2)
 
-        self.mdf_compression = QComboBox(self.MDF)
-        self.mdf_compression.setObjectName(u"mdf_compression")
+        self.label_40 = QLabel(self.MDF)
+        self.label_40.setObjectName(u"label_40")
 
-        self.gridLayout_25.addWidget(self.mdf_compression, 2, 1, 1, 1)
+        self.gridLayout_25.addWidget(self.label_40, 0, 0, 1, 1)
+
+        self.label_38 = QLabel(self.MDF)
+        self.label_38.setObjectName(u"label_38")
+
+        self.gridLayout_25.addWidget(self.label_38, 5, 0, 1, 1)
 
         self.label_39 = QLabel(self.MDF)
         self.label_39.setObjectName(u"label_39")
 
         self.gridLayout_25.addWidget(self.label_39, 2, 0, 1, 1)
 
-        self.label_40 = QLabel(self.MDF)
-        self.label_40.setObjectName(u"label_40")
+        self.mdf_version = QComboBox(self.MDF)
+        self.mdf_version.setObjectName(u"mdf_version")
+        self.mdf_version.setMinimumSize(QSize(0, 0))
 
-        self.gridLayout_25.addWidget(self.label_40, 0, 0, 1, 1)
+        self.gridLayout_25.addWidget(self.mdf_version, 0, 1, 1, 1)
 
         self.line_17 = QFrame(self.MDF)
         self.line_17.setObjectName(u"line_17")
@@ -376,16 +394,10 @@ class Ui_batch_widget(object):
 
         self.gridLayout_25.addWidget(self.line_17, 1, 0, 1, 2)
 
-        self.label_38 = QLabel(self.MDF)
-        self.label_38.setObjectName(u"label_38")
+        self.mdf_compression = QComboBox(self.MDF)
+        self.mdf_compression.setObjectName(u"mdf_compression")
 
-        self.gridLayout_25.addWidget(self.label_38, 4, 0, 1, 1)
-
-        self.mdf_version = QComboBox(self.MDF)
-        self.mdf_version.setObjectName(u"mdf_version")
-        self.mdf_version.setMinimumSize(QSize(0, 0))
-
-        self.gridLayout_25.addWidget(self.mdf_version, 0, 1, 1, 1)
+        self.gridLayout_25.addWidget(self.mdf_compression, 2, 1, 1, 1)
 
         self.groupBox_12 = QGroupBox(self.MDF)
         self.groupBox_12.setObjectName(u"groupBox_12")
@@ -421,13 +433,13 @@ class Ui_batch_widget(object):
         self.gridLayout_26.setRowStretch(0, 1)
         self.gridLayout_26.setColumnStretch(1, 1)
 
-        self.gridLayout_25.addWidget(self.groupBox_12, 5, 0, 1, 2)
+        self.gridLayout_25.addWidget(self.groupBox_12, 6, 0, 1, 2)
 
-        self.mdf_split_size = QDoubleSpinBox(self.MDF)
-        self.mdf_split_size.setObjectName(u"mdf_split_size")
-        self.mdf_split_size.setMaximum(4.000000000000000)
+        self.mdf_columnar_storage = QCheckBox(self.MDF)
+        self.mdf_columnar_storage.setObjectName(u"mdf_columnar_storage")
+        self.mdf_columnar_storage.setEnabled(False)
 
-        self.gridLayout_25.addWidget(self.mdf_split_size, 4, 1, 1, 1)
+        self.gridLayout_25.addWidget(self.mdf_columnar_storage, 3, 0, 1, 2)
 
         self.output_options.addWidget(self.MDF)
         self.HDF5 = QWidget()
@@ -765,42 +777,16 @@ class Ui_batch_widget(object):
         self.gridLayout_8.setSpacing(1)
         self.gridLayout_8.setObjectName(u"gridLayout_8")
         self.gridLayout_8.setContentsMargins(1, 1, 1, 1)
-        self.label_25 = QLabel(self.stack_tab)
-        self.label_25.setObjectName(u"label_25")
-
-        self.gridLayout_8.addWidget(self.label_25, 4, 0, 1, 1)
-
-        self.stack_add_samples_origin = QCheckBox(self.stack_tab)
-        self.stack_add_samples_origin.setObjectName(u"stack_add_samples_origin")
-        self.stack_add_samples_origin.setChecked(True)
-
-        self.gridLayout_8.addWidget(self.stack_add_samples_origin, 1, 0, 1, 2)
-
-        self.label_23 = QLabel(self.stack_tab)
-        self.label_23.setObjectName(u"label_23")
-
-        self.gridLayout_8.addWidget(self.label_23, 6, 0, 1, 1)
-
-        self.verticalSpacer_7 = QSpacerItem(20, 502, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
-
-        self.gridLayout_8.addItem(self.verticalSpacer_7, 8, 1, 1, 1)
-
-        self.stack_sync = QCheckBox(self.stack_tab)
-        self.stack_sync.setObjectName(u"stack_sync")
-        self.stack_sync.setChecked(True)
-
-        self.gridLayout_8.addWidget(self.stack_sync, 0, 0, 1, 2)
-
         self.stack_split = QCheckBox(self.stack_tab)
         self.stack_split.setObjectName(u"stack_split")
         self.stack_split.setChecked(True)
 
-        self.gridLayout_8.addWidget(self.stack_split, 5, 0, 1, 1)
+        self.gridLayout_8.addWidget(self.stack_split, 6, 0, 1, 1)
 
-        self.label_26 = QLabel(self.stack_tab)
-        self.label_26.setObjectName(u"label_26")
+        self.label_25 = QLabel(self.stack_tab)
+        self.label_25.setObjectName(u"label_25")
 
-        self.gridLayout_8.addWidget(self.label_26, 2, 0, 1, 1)
+        self.gridLayout_8.addWidget(self.label_25, 4, 0, 1, 1)
 
         self.stack_btn = QPushButton(self.stack_tab)
         self.stack_btn.setObjectName(u"stack_btn")
@@ -808,21 +794,60 @@ class Ui_batch_widget(object):
         icon8.addFile(u":/stack.png", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         self.stack_btn.setIcon(icon8)
 
-        self.gridLayout_8.addWidget(self.stack_btn, 9, 2, 1, 1)
+        self.gridLayout_8.addWidget(self.stack_btn, 10, 2, 1, 1)
 
-        self.horizontalSpacer_3 = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.stack_compression = QComboBox(self.stack_tab)
+        self.stack_compression.setObjectName(u"stack_compression")
 
-        self.gridLayout_8.addItem(self.horizontalSpacer_3, 9, 1, 1, 1)
+        self.gridLayout_8.addWidget(self.stack_compression, 4, 1, 1, 2)
 
         self.stack_format = QComboBox(self.stack_tab)
         self.stack_format.setObjectName(u"stack_format")
 
         self.gridLayout_8.addWidget(self.stack_format, 2, 1, 1, 2)
 
-        self.stack_compression = QComboBox(self.stack_tab)
-        self.stack_compression.setObjectName(u"stack_compression")
+        self.label_26 = QLabel(self.stack_tab)
+        self.label_26.setObjectName(u"label_26")
 
-        self.gridLayout_8.addWidget(self.stack_compression, 4, 1, 1, 2)
+        self.gridLayout_8.addWidget(self.label_26, 2, 0, 1, 1)
+
+        self.label_23 = QLabel(self.stack_tab)
+        self.label_23.setObjectName(u"label_23")
+
+        self.gridLayout_8.addWidget(self.label_23, 7, 0, 1, 1)
+
+        self.stack_add_samples_origin = QCheckBox(self.stack_tab)
+        self.stack_add_samples_origin.setObjectName(u"stack_add_samples_origin")
+        self.stack_add_samples_origin.setChecked(True)
+
+        self.gridLayout_8.addWidget(self.stack_add_samples_origin, 1, 0, 1, 2)
+
+        self.horizontalSpacer_3 = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.gridLayout_8.addItem(self.horizontalSpacer_3, 10, 1, 1, 1)
+
+        self.line_7 = QFrame(self.stack_tab)
+        self.line_7.setObjectName(u"line_7")
+        self.line_7.setFrameShape(QFrame.Shape.HLine)
+        self.line_7.setFrameShadow(QFrame.Shadow.Sunken)
+
+        self.gridLayout_8.addWidget(self.line_7, 8, 0, 1, 3)
+
+        self.verticalSpacer_7 = QSpacerItem(20, 502, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+
+        self.gridLayout_8.addItem(self.verticalSpacer_7, 9, 1, 1, 1)
+
+        self.stack_split_size = QDoubleSpinBox(self.stack_tab)
+        self.stack_split_size.setObjectName(u"stack_split_size")
+        self.stack_split_size.setMaximum(4.000000000000000)
+
+        self.gridLayout_8.addWidget(self.stack_split_size, 7, 1, 1, 2)
+
+        self.stack_sync = QCheckBox(self.stack_tab)
+        self.stack_sync.setObjectName(u"stack_sync")
+        self.stack_sync.setChecked(True)
+
+        self.gridLayout_8.addWidget(self.stack_sync, 0, 0, 1, 2)
 
         self.line_8 = QFrame(self.stack_tab)
         self.line_8.setObjectName(u"line_8")
@@ -831,18 +856,11 @@ class Ui_batch_widget(object):
 
         self.gridLayout_8.addWidget(self.line_8, 3, 0, 1, 3)
 
-        self.stack_split_size = QDoubleSpinBox(self.stack_tab)
-        self.stack_split_size.setObjectName(u"stack_split_size")
-        self.stack_split_size.setMaximum(4.000000000000000)
+        self.stack_columnar_storage = QCheckBox(self.stack_tab)
+        self.stack_columnar_storage.setObjectName(u"stack_columnar_storage")
+        self.stack_columnar_storage.setEnabled(False)
 
-        self.gridLayout_8.addWidget(self.stack_split_size, 6, 1, 1, 2)
-
-        self.line_7 = QFrame(self.stack_tab)
-        self.line_7.setObjectName(u"line_7")
-        self.line_7.setFrameShape(QFrame.Shape.HLine)
-        self.line_7.setFrameShadow(QFrame.Shadow.Sunken)
-
-        self.gridLayout_8.addWidget(self.line_7, 7, 0, 1, 3)
+        self.gridLayout_8.addWidget(self.stack_columnar_storage, 5, 0, 1, 3)
 
         self.gridLayout_8.setColumnStretch(1, 1)
         self.aspects.addTab(self.stack_tab, icon8, "")
@@ -857,7 +875,7 @@ class Ui_batch_widget(object):
         self.scrollArea.setWidgetResizable(True)
         self.scrollAreaWidgetContents = QWidget()
         self.scrollAreaWidgetContents.setObjectName(u"scrollAreaWidgetContents")
-        self.scrollAreaWidgetContents.setGeometry(QRect(0, 0, 715, 706))
+        self.scrollAreaWidgetContents.setGeometry(QRect(0, 0, 712, 704))
         self.gridLayout_3 = QGridLayout(self.scrollAreaWidgetContents)
         self.gridLayout_3.setSpacing(1)
         self.gridLayout_3.setObjectName(u"gridLayout_3")
@@ -1066,36 +1084,31 @@ class Ui_batch_widget(object):
         self.gridLayout_5.setSpacing(1)
         self.gridLayout_5.setObjectName(u"gridLayout_5")
         self.gridLayout_5.setContentsMargins(1, 1, 1, 1)
-        self.extract_bus_compression = QComboBox(self.groupBox_2)
-        self.extract_bus_compression.setObjectName(u"extract_bus_compression")
-        self.extract_bus_compression.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-
-        self.gridLayout_5.addWidget(self.extract_bus_compression, 0, 1, 1, 1)
-
-        self.label_24 = QLabel(self.groupBox_2)
-        self.label_24.setObjectName(u"label_24")
-
-        self.gridLayout_5.addWidget(self.label_24, 1, 0, 1, 1)
-
-        self.label__1 = QLabel(self.groupBox_2)
-        self.label__1.setObjectName(u"label__1")
-
-        self.gridLayout_5.addWidget(self.label__1, 0, 0, 1, 1)
-
-        self.line_12 = QFrame(self.groupBox_2)
-        self.line_12.setObjectName(u"line_12")
-        self.line_12.setFrameShape(QFrame.Shape.HLine)
-        self.line_12.setFrameShadow(QFrame.Shadow.Sunken)
-
-        self.gridLayout_5.addWidget(self.line_12, 3, 0, 1, 2)
-
         self.extract_bus_btn = QPushButton(self.groupBox_2)
         self.extract_bus_btn.setObjectName(u"extract_bus_btn")
         icon10 = QIcon()
         icon10.addFile(u":/down.png", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         self.extract_bus_btn.setIcon(icon10)
 
-        self.gridLayout_5.addWidget(self.extract_bus_btn, 4, 0, 1, 2)
+        self.gridLayout_5.addWidget(self.extract_bus_btn, 5, 0, 1, 2)
+
+        self.label__1 = QLabel(self.groupBox_2)
+        self.label__1.setObjectName(u"label__1")
+
+        self.gridLayout_5.addWidget(self.label__1, 0, 0, 1, 1)
+
+        self.extract_bus_compression = QComboBox(self.groupBox_2)
+        self.extract_bus_compression.setObjectName(u"extract_bus_compression")
+        self.extract_bus_compression.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+
+        self.gridLayout_5.addWidget(self.extract_bus_compression, 0, 1, 1, 1)
+
+        self.line_12 = QFrame(self.groupBox_2)
+        self.line_12.setObjectName(u"line_12")
+        self.line_12.setFrameShape(QFrame.Shape.HLine)
+        self.line_12.setFrameShadow(QFrame.Shadow.Sunken)
+
+        self.gridLayout_5.addWidget(self.line_12, 4, 0, 1, 2)
 
         self.extract_bus_format = QComboBox(self.groupBox_2)
         self.extract_bus_format.setObjectName(u"extract_bus_format")
@@ -1106,7 +1119,18 @@ class Ui_batch_widget(object):
         self.label_27 = QLabel(self.groupBox_2)
         self.label_27.setObjectName(u"label_27")
 
-        self.gridLayout_5.addWidget(self.label_27, 2, 0, 1, 1)
+        self.gridLayout_5.addWidget(self.label_27, 3, 0, 1, 1)
+
+        self.label_24 = QLabel(self.groupBox_2)
+        self.label_24.setObjectName(u"label_24")
+
+        self.gridLayout_5.addWidget(self.label_24, 1, 0, 1, 1)
+
+        self.extract_bus_columnar_storage = QCheckBox(self.groupBox_2)
+        self.extract_bus_columnar_storage.setObjectName(u"extract_bus_columnar_storage")
+        self.extract_bus_columnar_storage.setEnabled(False)
+
+        self.gridLayout_5.addWidget(self.extract_bus_columnar_storage, 2, 0, 1, 2)
 
 
         self.gridLayout_3.addWidget(self.groupBox_2, 2, 0, 1, 1)
@@ -1183,21 +1207,22 @@ class Ui_batch_widget(object):
 
     def retranslateUi(self, batch_widget):
         batch_widget.setWindowTitle(QCoreApplication.translate("batch_widget", u"Form", None))
-        self.label_10.setText(QCoreApplication.translate("batch_widget", u"Split size ", None))
-        self.label_11.setText(QCoreApplication.translate("batch_widget", u"Output format", None))
-        self.concatenate_split_size.setSuffix(QCoreApplication.translate("batch_widget", u"MB", None))
-        self.concatenate_split.setText(QCoreApplication.translate("batch_widget", u"Split data blocks", None))
         self.label_12.setText(QCoreApplication.translate("batch_widget", u"Compression", None))
         self.concatenate_add_samples_origin.setText(QCoreApplication.translate("batch_widget", u"Add samples origin file", None))
+        self.label_11.setText(QCoreApplication.translate("batch_widget", u"Output format", None))
+        self.label_10.setText(QCoreApplication.translate("batch_widget", u"Split size ", None))
+        self.concatenate_split.setText(QCoreApplication.translate("batch_widget", u"Split data blocks", None))
         self.concatenate_sync.setText(QCoreApplication.translate("batch_widget", u"Sync using measurements timestamps", None))
         self.concatenate_btn.setText(QCoreApplication.translate("batch_widget", u"Concatenate", None))
+        self.concatenate_split_size.setSuffix(QCoreApplication.translate("batch_widget", u"MB", None))
+        self.concatenate_columnar_storage.setText(QCoreApplication.translate("batch_widget", u"Columnar storage (MDF >= 4.20)", None))
         self.aspects.setTabText(self.aspects.indexOf(self.concatenate_tab), QCoreApplication.translate("batch_widget", u"Concatenate", None))
         self.filter_view.setItemText(0, QCoreApplication.translate("batch_widget", u"Natural sort", None))
         self.filter_view.setItemText(1, QCoreApplication.translate("batch_widget", u"Internal file structure", None))
         self.filter_view.setItemText(2, QCoreApplication.translate("batch_widget", u"Selected channels only", None))
 
         ___qtreewidgetitem = self.filter_tree.headerItem()
-        ___qtreewidgetitem.setText(0, QCoreApplication.translate("batch_widget", u"Channels", None));
+        ___qtreewidgetitem.setText(0, QCoreApplication.translate("batch_widget", u"Channels", None))
 #if QT_CONFIG(tooltip)
         self.filter_tree.setToolTip(QCoreApplication.translate("batch_widget", u"Double click channel to see extended information", None))
 #endif // QT_CONFIG(tooltip)
@@ -1235,14 +1260,15 @@ class Ui_batch_widget(object):
         self.raster_search_btn.setText("")
         self.resample_time_from_zero.setText(QCoreApplication.translate("batch_widget", u"Time from 0s", None))
         self.groupBox_11.setTitle(QCoreApplication.translate("batch_widget", u"Output format", None))
+        self.mdf_split_size.setSuffix(QCoreApplication.translate("batch_widget", u"MB", None))
         self.mdf_split.setText(QCoreApplication.translate("batch_widget", u"Split data blocks", None))
-        self.label_39.setText(QCoreApplication.translate("batch_widget", u"Compression", None))
         self.label_40.setText(QCoreApplication.translate("batch_widget", u"Version", None))
         self.label_38.setText(QCoreApplication.translate("batch_widget", u"Split size ", None))
+        self.label_39.setText(QCoreApplication.translate("batch_widget", u"Compression", None))
         self.groupBox_12.setTitle(QCoreApplication.translate("batch_widget", u"Scramble", None))
         self.scramble_btn.setText(QCoreApplication.translate("batch_widget", u"Scramble texts", None))
         self.label_64.setText(QCoreApplication.translate("batch_widget", u"Anonymize the measurements: scramble all texts and replace them with random strings", None))
-        self.mdf_split_size.setSuffix(QCoreApplication.translate("batch_widget", u"MB", None))
+        self.mdf_columnar_storage.setText(QCoreApplication.translate("batch_widget", u"Columnar storage (MDF >= 4.20)", None))
         self.label_71.setText(QCoreApplication.translate("batch_widget", u"Compression", None))
         self.label_66.setText(QCoreApplication.translate("batch_widget", u"Empty channels", None))
         self.raw.setText(QCoreApplication.translate("batch_widget", u"Raw values", None))
@@ -1292,14 +1318,15 @@ class Ui_batch_widget(object):
 #if QT_CONFIG(tooltip)
         self.aspects.setTabToolTip(self.aspects.indexOf(self.convert_tab), QCoreApplication.translate("batch_widget", u"conv", None))
 #endif // QT_CONFIG(tooltip)
-        self.label_25.setText(QCoreApplication.translate("batch_widget", u"Compression", None))
-        self.stack_add_samples_origin.setText(QCoreApplication.translate("batch_widget", u"Add samples origin file", None))
-        self.label_23.setText(QCoreApplication.translate("batch_widget", u"Split size ", None))
-        self.stack_sync.setText(QCoreApplication.translate("batch_widget", u"Sync using measurements timestamps", None))
         self.stack_split.setText(QCoreApplication.translate("batch_widget", u"Split data blocks", None))
-        self.label_26.setText(QCoreApplication.translate("batch_widget", u"Output format", None))
+        self.label_25.setText(QCoreApplication.translate("batch_widget", u"Compression", None))
         self.stack_btn.setText(QCoreApplication.translate("batch_widget", u"Stack", None))
+        self.label_26.setText(QCoreApplication.translate("batch_widget", u"Output format", None))
+        self.label_23.setText(QCoreApplication.translate("batch_widget", u"Split size ", None))
+        self.stack_add_samples_origin.setText(QCoreApplication.translate("batch_widget", u"Add samples origin file", None))
         self.stack_split_size.setSuffix(QCoreApplication.translate("batch_widget", u"MB", None))
+        self.stack_sync.setText(QCoreApplication.translate("batch_widget", u"Sync using measurements timestamps", None))
+        self.stack_columnar_storage.setText(QCoreApplication.translate("batch_widget", u"Columnar storage (MDF >= 4.20)", None))
         self.aspects.setTabText(self.aspects.indexOf(self.stack_tab), QCoreApplication.translate("batch_widget", u"Stack", None))
         self.groupBox_3.setTitle(QCoreApplication.translate("batch_widget", u"CSV", None))
         self.lineterminator_bus.setText(QCoreApplication.translate("batch_widget", u"\\r\\n", None))
@@ -1332,10 +1359,11 @@ class Ui_batch_widget(object):
         self.tabWidget.setTabText(self.tabWidget.indexOf(self.tab_2), QCoreApplication.translate("batch_widget", u"LIN", None))
         self.label.setText(QCoreApplication.translate("batch_widget", u"Prefix", None))
         self.groupBox_2.setTitle(QCoreApplication.translate("batch_widget", u"MDF", None))
-        self.label_24.setText(QCoreApplication.translate("batch_widget", u"Version", None))
-        self.label__1.setText(QCoreApplication.translate("batch_widget", u"Compression", None))
         self.extract_bus_btn.setText(QCoreApplication.translate("batch_widget", u"Extract Bus signals", None))
+        self.label__1.setText(QCoreApplication.translate("batch_widget", u"Compression", None))
         self.label_27.setText("")
+        self.label_24.setText(QCoreApplication.translate("batch_widget", u"Version", None))
+        self.extract_bus_columnar_storage.setText(QCoreApplication.translate("batch_widget", u"Columnar storage (MDF >== 4.20)", None))
         self.aspects.setTabText(self.aspects.indexOf(self.extract_bus_tab), QCoreApplication.translate("batch_widget", u"Bus logging", None))
         self.label_16.setText(QCoreApplication.translate("batch_widget", u"<html><head/><body><p>The channels from the first measurement will be used in the Modifi &amp; Export tab</p></body></html>", None))
         self.sort_by_start_time_btn.setText(QCoreApplication.translate("batch_widget", u"Sort by start time", None))

@@ -28,10 +28,10 @@ from ...blocks.utils import (
     extract_xml_comment,
     load_can_database,
     MdfException,
+    NOT_FOUND,
     UniqueDB,
 )
 from ...blocks.v4_blocks import EventBlock, HeaderBlock
-from ...blocks.utils import NOT_FOUND
 from ...signal import Signal
 from .. import utils
 from ..dialogs.advanced_search import AdvancedSearch
@@ -291,7 +291,10 @@ def build_mime_from_config(
                 else:
                     occurrences = mdf.whereis(item["name"]) if mdf else None
                     if occurrences:
-                        group_index, channel_index = occurrences[0]
+                        aliased = [
+                            entry for entry in mdf.whereis(cfg_item.get("display_name", "")) if entry in occurrences
+                        ]
+                        group_index, channel_index = (aliased if len(aliased) == 1 else occurrences)[0]
                         found[uuid] = item
 
                     else:
@@ -1356,7 +1359,6 @@ class WithMDIArea:
             if isinstance(widget, Tabular):
                 dfs = []
                 selections = {}
-                restored = set()
                 for uuid in uuids:
                     file_info = self.file_by_uuid(uuid)
                     if not file_info:
@@ -1370,21 +1372,21 @@ class WithMDIArea:
                     ]
                     if not additions:
                         continue
-                    # Read the complete selection for this file on a common raster.
-                    # MDF applies the configured interpolation before cells are formatted for display.
-                    channels = list(dict.fromkeys([*widget.channel_selection.get(uuid, ()), *additions]))
+
+                    # Let MDF interpolate both old and new samples on the same time base.
+                    previous = widget.channel_selection.get(uuid, ())
+                    channels = list(dict.fromkeys([*previous, *additions]))
                     selections[uuid] = channels
-                    df = self._tabular_file_dataframe(file_index, file, channels)
+                    frame = self._tabular_file_dataframe(file_index, file, channels)
                     prefix = f"{file_index + 1}: " if self.comparison else ""
-                    restored.update(prefix + name for name, _, _ in additions)
-                    dfs.append(df)
+                    restored = {prefix + name for name, _, _ in additions}
+                    dfs.append(frame.drop(columns=list(widget.tree.pgdf.deleted_columns - restored), errors="ignore"))
 
                 if dfs:
-                    deleted = widget.tree.pgdf.deleted_columns - restored
-                    signals = pd.concat(dfs, axis=1).drop(columns=list(deleted), errors="ignore")
+                    signals = pd.concat(dfs, axis=1)
                     widget.add_new_channels(signals)
                     widget.channel_selection.update(selections)
-                    widget.tree.pgdf.deleted_columns = deleted
+                    widget.tree.pgdf.deleted_columns.difference_update(signals.columns)
 
             elif isinstance(widget, Numeric):
                 signals = []
@@ -3204,7 +3206,7 @@ class WithMDIArea:
             use_interpolation=QtCore.QSettings().value("tabular/interpolation", True, type=bool),
         )
         if self.comparison:
-            df.rename(columns={name: f"{file_index + 1}: {name}" for name in df.columns}, inplace=True)
+            df = df.add_prefix(f"{file_index + 1}: ")
         for name in df.columns:
             if name.endswith(".ID"):
                 dtype = "UInt32" if df[name].isna().any() else "<u4"
@@ -3630,7 +3632,11 @@ class WithMDIArea:
 
                 found = [elem for elem in required if elem["name"] in mdf]
 
-                signals_ = [(elem["name"], *mdf.whereis(elem["name"])[0]) for elem in found]
+                signals_ = []
+                for elem in found:
+                    occurrences = mdf.whereis(elem["name"])
+                    aliased = [entry for entry in mdf.whereis(elem.get("display_name", "")) if entry in occurrences]
+                    signals_.append((elem["name"], *(aliased if len(aliased) == 1 else occurrences)[0]))
 
                 if signals_:
                     mdf_signals = mdf.select(

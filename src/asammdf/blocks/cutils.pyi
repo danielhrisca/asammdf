@@ -39,3 +39,6 @@ def get_channel_raw_bytes_complete(
     group_index: int,
     thread_count: int = 11,
 ) -> tuple[tuple[bytearray, InvalidationArray | None], ...]: ...
+def strip_text(
+    data_blocks_info: bytes | bytearray,
+) -> bytes: ...

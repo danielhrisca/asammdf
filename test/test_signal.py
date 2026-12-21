@@ -1,13 +1,30 @@
 #!/usr/bin/env python
+from typing import Any
 import unittest
 
 import numpy as np
+from numpy.typing import NDArray
 
 from asammdf import Signal
+from asammdf.blocks.conversion_utils import from_dict
 from asammdf.blocks.utils import MdfException
+from asammdf.signal import convert, has_conversion
 
 
 class TestSignal(unittest.TestCase):
+    def test_convert_structure_array_members(self) -> None:
+        # each record holds two objects whose state has a value to text conversion
+        text = from_dict({"val_0": 0, "text_0": b"Off", "val_1": 1, "text_1": b"On"})
+        state = np.dtype(np.uint8, metadata={"conversion": text})
+        samples = np.zeros(3, dtype=[("objects", [("state", state)], (2,))])
+        samples["objects"]["state"] = [[0, 1], [1, 1], [0, 0]]
+
+        converted = convert(samples)["objects"]
+
+        self.assertEqual(converted.shape, (3, 2))
+        self.assertEqual(converted["state"].tolist(), [[b"Off", b"On"], [b"On", b"On"], [b"Off", b"Off"]])
+        self.assertTrue(has_conversion(samples.dtype))
+
     def test_init_empty(self) -> None:
         s = Signal([], [], name="s")
         self.assertEqual(len(s), 0)
@@ -373,6 +390,18 @@ class TestSignal(unittest.TestCase):
         res = s.cut(start=4.1, stop=4.2, include_ends=False)
         self.assertTrue(np.array_equal([], res.samples))
         self.assertTrue(np.array_equal(np.array([], dtype="<f8"), res.timestamps))
+
+    def test_interp_index_cache(self) -> None:
+        timestamps = np.arange(5, dtype="<f8")
+        first = Signal(np.arange(5, dtype="<i4"), timestamps, name="first")
+        second = Signal(np.arange(5, dtype="<i4") * 10, timestamps, name="second")
+        raster_a = np.array([0.5, 2.5])
+        raster_b = np.array([1.5, 3.5])
+        cache: dict[tuple[int, int], tuple[Any, Any, NDArray[np.intp]]] = {}
+        for sig, raster in ((first, raster_a), (second, raster_a), (second, raster_b)):
+            np.testing.assert_array_equal(
+                sig.interp(raster, index_cache=cache).samples, sig.interp(raster).samples, strict=True
+            )
 
     def test_add(self) -> None:
         s = Signal(np.arange(5, dtype="<f4"), np.arange(5, dtype="<f8"), name="S")

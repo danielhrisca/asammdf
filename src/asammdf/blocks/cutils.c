@@ -48,157 +48,173 @@
 
 char err_string[1024];
 
-struct rec_info
+struct sort_group
 {
-  uint32_t id;
-  uint32_t size;
+  uint64_t id;
+  uint64_t size;
   PyObject *mlist;
+  Py_ssize_t total;
+  PyObject *out;
+  unsigned char *ptr;
 };
 
-struct node
+static int compare_sort_group(const void *a, const void *b)
 {
-  struct node *next;
-  struct rec_info info;
-};
+  uint64_t x = ((const struct sort_group *)a)->id, y = ((const struct sort_group *)b)->id;
+  return (x > y) - (x < y);
+}
+
+// binary search, the groups are sorted by record ID
+static inline Py_ssize_t find_sort_group(const struct sort_group *groups, Py_ssize_t n_groups, uint64_t rec_id)
+{
+  Py_ssize_t lo = 0, hi = n_groups;
+  while (lo < hi) {
+    Py_ssize_t mid = lo + (hi - lo) / 2;
+    if (groups[mid].id < rec_id)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo < n_groups && groups[lo].id == rec_id ? lo : -1;
+}
 
 
 static PyObject *sort_data_block(PyObject *self, PyObject *args)
 {
-  uint64_t id_size = 0, position = 0, size;
-  uint32_t rec_size, length, rec_id;
-  PyObject *signal_data, *partial_records, *record_size, *optional, *mlist;
-  PyObject *bts, *key, *value, *rem = NULL;
-  unsigned char *buf, *end, *orig;
-  struct node *head = NULL, *last = NULL, *item;
+  uint64_t id_size = 0, position = 0, size, rec_id, length;
+  uint64_t rec_size;
+  PyObject *signal_data, *partial_records, *record_size, *optional = NULL;
+  PyObject *key, *value, *rem = NULL;
+  unsigned char *buf, *orig;
+  struct sort_group *groups = NULL;
+  Py_ssize_t n_groups = 0;
+  int bad = 0;
 
   if (!PyArg_ParseTuple(args, "OOOK|O", &signal_data, &partial_records, &record_size, &id_size, &optional))
-  {
     return NULL;
+
+  n_groups = PyDict_Size(record_size);
+  if (n_groups < 0)
+    return NULL;
+
+  if (n_groups > 0) {
+    groups = (struct sort_group *)calloc((size_t)n_groups, sizeof(*groups));
+    if (!groups)
+      return PyErr_NoMemory();
+
+    Py_ssize_t pos = 0, idx = 0;
+    while (PyDict_Next(record_size, &pos, &key, &value)) {
+      groups[idx].id = PyLong_AsUnsignedLongLong(key);
+      groups[idx].size = PyLong_AsUnsignedLongLong(value);
+      if (PyErr_Occurred())
+        goto cleanup;
+      groups[idx].mlist = PyDict_GetItem(partial_records, key);
+      idx++;
+    }
+    qsort(groups, (size_t)n_groups, sizeof(*groups), compare_sort_group);
   }
+
+  orig = (unsigned char *)PyBytes_AsString(signal_data);
+  if (!orig)
+    goto cleanup;
+  size = (uint64_t)PyBytes_Size(signal_data);
+  buf = orig;
+
+  // Pass 1: find the byte count needed per record ID
+  while (position + id_size < size) {
+    rec_id = 0;
+    for (unsigned char i = 0; i < id_size; i++, buf++)
+      rec_id |= ((uint64_t)(*buf)) << (i << 3);
+
+    Py_ssize_t g = find_sort_group(groups, n_groups, rec_id);
+    if (g < 0 || !groups[g].mlist) {
+      bad = 1;
+      break;
+    }
+
+    rec_size = groups[g].size;
+    if (rec_size) {
+      if (rec_size > size - position - id_size)
+        break;
+      groups[g].total += rec_size;
+      buf += rec_size;
+    }
+    else {
+      if (4 > size - position - id_size)
+        break;
+      rec_size = ((uint32_t)buf[3] << 24) | ((uint32_t)buf[2] << 16) | ((uint32_t)buf[1] << 8) | buf[0];
+      length = rec_size + 4;
+      if (length > size - position - id_size)
+        break;
+      groups[g].total += (Py_ssize_t)length;
+      buf += length;
+    }
+
+    position = (uint64_t)(buf - orig);
+  }
+
+  for (Py_ssize_t g = 0; g < n_groups; g++) {
+    if (groups[g].total > 0) {
+      groups[g].out = PyBytes_FromStringAndSize(NULL, groups[g].total);
+      if (!groups[g].out)
+        goto cleanup;
+      groups[g].ptr = (unsigned char *)PyBytes_AsString(groups[g].out);
+    }
+  }
+
+  // Pass 2: copy records into one contiguous bytes object per record ID
+  buf = orig;
+  unsigned char *stop = orig + position;
+  while (buf < stop) {
+    rec_id = 0;
+    for (unsigned char i = 0; i < id_size; i++, buf++)
+      rec_id |= ((uint64_t)(*buf)) << (i << 3);
+
+    Py_ssize_t g = find_sort_group(groups, n_groups, rec_id);
+    rec_size = groups[g].size;
+    if (rec_size) {
+      memcpy(groups[g].ptr, buf, rec_size);
+      groups[g].ptr += rec_size;
+      buf += rec_size;
+    }
+    else {
+      rec_size = ((uint32_t)buf[3] << 24) | ((uint32_t)buf[2] << 16) | ((uint32_t)buf[1] << 8) | buf[0];
+      length = rec_size + 4;
+      memcpy(groups[g].ptr, buf, (size_t)length);
+      groups[g].ptr += length;
+      buf += length;
+    }
+  }
+
+  for (Py_ssize_t g = 0; g < n_groups; g++) {
+    if (groups[g].out) {
+      if (PyList_Append(groups[g].mlist, groups[g].out) < 0)
+        goto cleanup;
+      Py_CLEAR(groups[g].out);
+    }
+  }
+
+  if (bad)
+    rem = PyBytes_FromStringAndSize(NULL, 0);
   else
-  {
-    Py_ssize_t pos = 0;
-    position = 0;
-
-    while (PyDict_Next(record_size, &pos, &key, &value))
-    {
-      item = malloc(sizeof(struct node));
-      item->info.id = PyLong_AsUnsignedLong(key);
-      item->info.size = PyLong_AsUnsignedLong(value);
-      item->info.mlist = PyDict_GetItem(partial_records, key);
-      item->next = NULL;
-      if (last)
-        last->next = item;
-      if (!head)
-        head = item;
-      last = item;
-    }
-
-    buf = (unsigned char *)PyBytes_AsString(signal_data);
-    orig = buf;
-    size = (uint64_t)PyBytes_Size(signal_data);
-    end = buf + size;
-
-    while ((buf + id_size) < end)
-    {
-
-      rec_id = 0;
-      for (unsigned char i = 0; i < id_size; i++, buf++)
-      {
-        rec_id += (*buf) << (i << 3);
-      }
-
-      key = PyLong_FromUnsignedLong(rec_id);
-      value = PyDict_GetItem(record_size, key);
-
-      if (!value)
-      {
-        rem = PyBytes_FromStringAndSize(NULL, 0);
-        Py_XDECREF(key);
-        return rem;
-      }
-      else
-      {
-        rec_size = PyLong_AsUnsignedLong(value);
-      }
-
-      mlist = PyDict_GetItem(partial_records, key);
-
-      if (!mlist)
-      {
-        rem = PyBytes_FromStringAndSize(NULL, 0);
-        Py_XDECREF(key);
-        return rem;
-      }
-
-      Py_XDECREF(key);
-
-      if (rec_size)
-      {
-        if (rec_size + position + id_size > size)
-        {
-          break;
-        }
-        bts = PyBytes_FromStringAndSize((const char *)buf, (Py_ssize_t)rec_size);
-        PyList_Append(
-          mlist,
-          bts);
-        Py_XDECREF(bts);
-
-        buf += rec_size;
-      }
-      else
-      {
-        if (4 + position + id_size > size)
-        {
-          break;
-        }
-        rec_size = (buf[3] << 24) + (buf[2] << 16) + (buf[1] << 8) + buf[0];
-        length = rec_size + 4;
-        if (position + length + id_size > size)
-        {
-          break;
-        }
-        bts = PyBytes_FromStringAndSize((const char *)buf, (Py_ssize_t)length);
-        PyList_Append(mlist, bts);
-        Py_XDECREF(bts);
-        buf += length;
-      }
-
-      position = (uint64_t)(buf - orig);
-    }
-
-    while (head != NULL)
-    {
-      item = head;
-      item->info.mlist = NULL;
-
-      head = head->next;
-      item->next = NULL;
-      free(item);
-    }
-
-    head = NULL;
-    last = NULL;
-    item = NULL;
-    mlist = NULL;
-
     rem = PyBytes_FromStringAndSize((const char *)(orig + position), (Py_ssize_t)(size - position));
 
-    buf = NULL;
-    orig = NULL;
-    end = NULL;
-
-    return rem;
+cleanup:
+  if (groups) {
+    for (Py_ssize_t g = 0; g < n_groups; g++)
+      Py_XDECREF(groups[g].out);
+    free(groups);
   }
+  return rem;
 }
 
 static Py_ssize_t calc_size(char *buf)
 {
-  return (unsigned char)buf[3] << 24 |
-         (unsigned char)buf[2] << 16 |
-         (unsigned char)buf[1] << 8 |
-         (unsigned char)buf[0];
+  /* the VLSD length is an unsigned 32 bit integer, Py_ssize_t is 64 bit on all built platforms */
+  return (Py_ssize_t)((uint32_t)(unsigned char)buf[3] << 24 |
+                      (uint32_t)(unsigned char)buf[2] << 16 |
+                      (uint32_t)(unsigned char)buf[1] << 8 |
+                      (uint32_t)(unsigned char)buf[0]);
 }
 
 static PyObject *extract(PyObject *self, PyObject *args)
@@ -252,8 +268,11 @@ static PyObject *extract(PyObject *self, PyObject *args)
       for (i = 0; i < list_count; i++)
       {
         offset = (int64_t)PyLong_AsLongLong(PyList_GetItem(offsets_list, i));
-        if ((offset + 4) > max_size)
-          break;
+        // offsets of 2**63 and more give -1 with an OverflowError, the samples end at the first bad offset
+        if ((offset < 0) || (offset > max_size - 4)) {
+          PyErr_Clear();
+           break;
+        }
         size = calc_size(&buf[offset]);
         if ((offset + 4 + size) > max_size)
           break;
@@ -303,11 +322,7 @@ static PyObject *extract(PyObject *self, PyObject *args)
       descr_init = PyArray_DescrFromType(NPY_STRING);
       descr = PyArray_DescrNew(descr_init);
       Py_XDECREF((PyObject *) descr_init);
-#if NPY_ABI_VERSION < 0x02000000
-      descr->elsize = (int)max;
-#else
       PyDataType_SET_ELSIZE(descr, max);
-#endif
 
       vals = (PyArrayObject *)PyArray_Zeros(1, dims, descr, 0);
 
@@ -1375,6 +1390,13 @@ static PyObject *get_invalidation_bits_array(PyObject *self, PyObject *args)
     }
 
     if ((invalidation_size >0) && (size >0)) {
+      // the bit must lie inside the invalidation bytes of a record
+      if ((invalidation_pos < 0) || (invalidation_pos / 8 >= invalidation_size)) {
+        PyErr_Format(PyExc_ValueError, "invalidation bit position %zd is outside the %zd invalidation bytes",
+                     invalidation_pos, invalidation_size);
+        return NULL;
+      }
+
       count = size / invalidation_size;
 
       byte_offset = invalidation_pos / 8;
@@ -1587,7 +1609,8 @@ static PyObject *get_channel_raw_bytes_parallel(PyObject *self, PyObject *args)
       inptr = PyByteArray_AsString(data_block);
     }
 
-    cycles = size / record_size;
+    // no records without a record size, like get_channel_raw_bytes
+    cycles = record_size ? size / record_size : 0;
 
     is_list = PyList_Check(signals);
     if (is_list) {
@@ -1660,8 +1683,9 @@ static PyObject *get_channel_raw_bytes_parallel(PyObject *self, PyObject *args)
                     );
     }
 
-    WaitForMultipleObjects(thread_count, hThreads, true, INFINITE);
+    /* one wait per thread, WaitForMultipleObjects takes at most 64 handles */
     for (int i=0; i< thread_count; i++) {
+      WaitForSingleObject(hThreads[i], INFINITE);
       CloseHandle(hThreads[i]);
     }
 #else
@@ -1942,8 +1966,8 @@ static PyObject *data_block_from_arrays(PyObject *self, PyObject *args)
                       );
       }
 
-      WaitForMultipleObjects(thread_count, hThreads, true, INFINITE);
       for (int i=0; i< thread_count; i++) {
+        WaitForSingleObject(hThreads[i], INFINITE);
         CloseHandle(hThreads[i]);
       }
 #else
@@ -2130,7 +2154,7 @@ typedef struct InfoBlock {
 typedef struct SignalInfo {
   int64_t byte_offset;
   int64_t byte_count;
-  int32_t invalidation_bit_position;
+  int64_t invalidation_bit_position;
   uint8_t *data;
   PyObject *obj;
 } SignalInfo, *PtrSignalInfo;
@@ -2197,6 +2221,9 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
 
   uint8_t *outptr, *inptr, *write;
   uint8_t *pUncomp=NULL, *pUncompTr=NULL, *read, *data_ptr;
+  struct libdeflate_decompressor *decompressor = NULL;
+  LZ4F_dctx *dctx = NULL;
+  ZSTD_DCtx *zstd_dctx = NULL;
 
   char * destination_cursor;
   char * source_cursor, *source_end ;
@@ -2271,77 +2298,32 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
       cycles = count;
     }
 
+    bool direct_transposed = false;
+
     if (block_type == 0) {
       // no compression
       data_ptr = inptr;
     }
     else if ((block_type == 1) || (block_type == 2)) {
       // zlib deflate compression with or without transposition
-
-      // decompress
       if (original_size > current_uncompressed_size) {
-        //printf("\tThr %d new ptr\n", thread_info->idx);
         if (pUncomp) free(pUncomp);
         pUncomp = (uint8_t *) malloc(original_size);
-        //if (!pUncomp) printf("\tThr %d pUncomp error\n", thread_info->idx);
         current_uncompressed_size=original_size;
       }
-      //printf("\tThr %d start decompress %p %d\n", thread_info->idx, inptr, compressed_size);
-      struct libdeflate_decompressor *decompressor = libdeflate_alloc_decompressor();
+      if (!decompressor) {
+        decompressor = libdeflate_alloc_decompressor();
+      }
       libdeflate_zlib_decompress(decompressor,
                                  inptr, compressed_size,
                                  pUncomp, original_size,
                                  NULL);
-      libdeflate_free_decompressor(decompressor);
-
-      //printf("\tThr %d decmpressed\n", thread_info->idx);
-
-      // reverse transposition
-      if (block_type == 2) {
-        cols = param;
-        lines = original_size / cols;
-
-        if (current_out_size < original_size) {
-          //printf("\tThr %d new trtrtrptr\n", thread_info->idx);
-          if (pUncompTr) free(pUncompTr);
-          pUncompTr = (uint8_t *) malloc(original_size);
-          //if (!pUncompTr) printf("\tThr %d pUncompTr error\n", thread_info->idx);
-          current_out_size = original_size;
-        }
-
-        start = clock();
-        read = pUncomp;
-        for (int j = 0; j < (Py_ssize_t)cols; j++)
-        {
-          write = pUncompTr + j;
-          for (int i = 0; i < (Py_ssize_t)lines; i++)
-          {
-            *write = *read++;
-            write += cols;
-          }
-        }
-        end = clock();
-        t7 += end - start;
-
-
-        data_ptr = pUncompTr;
-
-        //printf("\tThr %d transposed\n", thread_info->idx);
-
-      }
-      else {
-        data_ptr = pUncomp;
-      }
     }
     else if ((block_type == 3) || (block_type == 4)) {
       // LZ with or without transposition
-
-      // decompress
       if (original_size > current_uncompressed_size) {
-        //printf("\tThr %d new ptr\n", thread_info->idx);
         if (pUncomp) free(pUncomp);
         pUncomp = (uint8_t *) malloc(original_size);
-        //if (!pUncomp) printf("\tThr %d pUncomp error\n", thread_info->idx);
         current_uncompressed_size=original_size;
       }
 
@@ -2358,26 +2340,26 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
       memset(&options, 0, sizeof options);
       options.stableDst = 1;
 
-      LZ4F_dctx* dctx;
-      { size_t const dctxStatus = LZ4F_createDecompressionContext(&dctx, LZ4F_VERSION);
+      if (!dctx) {
+        size_t const dctxStatus = LZ4F_createDecompressionContext(&dctx, LZ4F_VERSION);
         if (LZ4F_isError(dctxStatus)) {
           snprintf(err_string, 1024, "LZ4F_dctx creation error: %s\n\0", LZ4F_getErrorName(dctxStatus));
-          THREAD_RETURN_NULL();
+          goto thread_cleanup;
         }
       }
+      // the context is reused, a cut frame in the previous block would leave it mid frame
+      LZ4F_resetDecompressionContext(dctx);
 
       LZ4F_frameInfo_t info;
-      size_t consumedSize = 0;
       { size_t const fires = LZ4F_getFrameInfo(dctx, &info, source_cursor, &source_read);
         if (LZ4F_isError(fires)) {
           snprintf(err_string, 1024, "LZ4F_getFrameInfo error: %s\n\0", LZ4F_getErrorName(fires));
-          THREAD_RETURN_NULL();
+          goto thread_cleanup;
         }
       }
 
       source_cursor += source_read;
       source_remain -= source_read;
-
       source_read = source_remain;
 
       while (1)
@@ -2392,7 +2374,7 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
         if (LZ4F_isError (result))
         {
           snprintf(err_string, 1024, "LZ4F_decompress failed with code: %s\n\0", LZ4F_getErrorName(result));
-          THREAD_RETURN_NULL();
+          goto thread_cleanup;
         }
 
         destination_written += destination_write;
@@ -2403,80 +2385,43 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
         destination_cursor = (char *) (pUncomp + destination_written);
         destination_write = destination_size - destination_written;
       }
-
-      LZ4F_freeDecompressionContext (dctx);
-
-      // reverse transposition
-      if (block_type == 4) {
-        cols = param;
-        lines = original_size / cols;
-
-        if (current_out_size < original_size) {
-          //printf("\tThr %d new trtrtrptr\n", thread_info->idx);
-          if (pUncompTr) free(pUncompTr);
-          pUncompTr = (uint8_t *) malloc(original_size);
-          //if (!pUncompTr) printf("\tThr %d pUncompTr error\n", thread_info->idx);
-          current_out_size = original_size;
-        }
-
-        start = clock();
-        read = pUncomp;
-        for (int j = 0; j < (Py_ssize_t)cols; j++)
-        {
-          write = pUncompTr + j;
-          for (int i = 0; i < (Py_ssize_t)lines; i++)
-          {
-            *write = *read++;
-            write += cols;
-          }
-        }
-        end = clock();
-        t7 += end - start;
-
-        data_ptr = pUncompTr;
-
-        //printf("\tThr %d transposed\n", thread_info->idx);
-
-      }
-      else {
-        data_ptr = pUncomp;
-      }
-
     }
-
     else if ((block_type == 5) || (block_type == 6)) {
       // Zstd with or without transposition
-
-      // decompress
       if (original_size > current_uncompressed_size) {
-        //printf("\tThr %d new ptr\n", thread_info->idx);
         if (pUncomp) free(pUncomp);
         pUncomp = (uint8_t *) malloc(original_size);
-        //if (!pUncomp) printf("\tThr %d pUncomp error\n", thread_info->idx);
         current_uncompressed_size=original_size;
       }
-
-      size_t const dSize = ZSTD_decompress(pUncomp, original_size, inptr, compressed_size);
+      if (!zstd_dctx) {
+        zstd_dctx = ZSTD_createDCtx();
+        if (!zstd_dctx) {
+          snprintf(err_string, 1024, "ZSTD_createDCtx failed\n\0");
+          goto thread_cleanup;
+        }
+      }
+      size_t const dSize = ZSTD_decompressDCtx(zstd_dctx, pUncomp, original_size, inptr, compressed_size);
       if (dSize != original_size)
       {
         snprintf(err_string, 1024, "ZSTD_decompress failed\n\0");
-        THREAD_RETURN_NULL();
+        goto thread_cleanup;
       }
+    }
 
-      // reverse transposition
-      if (block_type == 6) {
-        cols = param;
-        lines = original_size / cols;
-
+    if (block_type == 2 || block_type == 4 || block_type == 6) {
+      cols = param;
+      lines = original_size / cols;
+      if (cols == record_size) {
+        // Each byte position of a record is already contiguous across samples.
+        direct_transposed = true;
+        data_ptr = pUncomp;
+      }
+      else {
         if (current_out_size < original_size) {
-          //printf("\tThr %d new trtrtrptr\n", thread_info->idx);
           if (pUncompTr) free(pUncompTr);
           pUncompTr = (uint8_t *) malloc(original_size);
-          //if (!pUncompTr) printf("\tThr %d pUncompTr error\n", thread_info->idx);
           current_out_size = original_size;
         }
-
-        start = clock();
         read = pUncomp;
         for (int j = 0; j < (Py_ssize_t)cols; j++)
         {
@@ -2487,21 +2432,15 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
             write += cols;
           }
         }
-        end = clock();
-        t7 += end - start;
-
+        if (original_size > cols * lines) {
+          memcpy(pUncompTr + cols * lines, pUncomp + cols * lines, (size_t)(original_size - cols * lines));
+        }
         data_ptr = pUncompTr;
-
-        //printf("\tThr %d transposed\n", thread_info->idx);
-
       }
-      else {
-        data_ptr = pUncomp;
-      }
-
     }
-
-    // printf("\tThr %d %d %d\n", thread_info->idx, cycles, max_cycles);
+    else if (block_type != 0) {
+      data_ptr = pUncomp;
+    }
 
     for (int i =0; i<thread_info->signal_count; i++) {
       byte_offset = thread_info->signals[i].byte_offset;
@@ -2509,7 +2448,25 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
 
       write = thread_info->signals[i].data + record_offset * byte_count;
 
-      if (record_size < byte_offset + byte_count)
+      if (direct_transposed) {
+        actual_byte_count = byte_offset < record_size ? MIN(byte_count, record_size - byte_offset) : 0;
+        delta = byte_count - actual_byte_count;
+
+        for (Py_ssize_t k = 0; k < actual_byte_count; k++) {
+          read = data_ptr + (byte_offset + k) * lines;
+          uint8_t *w = write + k;
+          for (Py_ssize_t j = 0; j < cycles; j++) {
+            *w = read[j];
+            w += byte_count;
+          }
+        }
+        if (delta > 0) {
+          for (Py_ssize_t j = 0; j < cycles; j++) {
+            memset(write + j * byte_count + actual_byte_count, 0, (size_t)delta);
+          }
+        }
+      }
+      else if (record_size < byte_offset + byte_count)
       {
         // the channel can start at or after the end of the record
         actual_byte_count = byte_offset < record_size ? record_size - byte_offset : 0;
@@ -2570,6 +2527,10 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
     // printf("\tThr %d set event\n", thread_info->idx);
   }
 
+  thread_cleanup:
+  if (decompressor) libdeflate_free_decompressor(decompressor);
+  if (dctx) LZ4F_freeDecompressionContext(dctx);
+  if (zstd_dctx) ZSTD_freeDCtx(zstd_dctx);
   if (pUncomp) free(pUncomp);
   if (pUncompTr) free(pUncompTr);
   //printf("IDX=%d t1=%lf t2=%lf t3=%lf t4=%lf t5=%lf t6=%lf t7=%lf\n", thread_info->idx, t1, t2, t3, t4, t5, t6, t7);
@@ -2878,7 +2839,7 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
   Py_ssize_t isize = 0, offset = 0, out_size;
   int is_list;
   int64_t byte_offset, byte_count, new_cycles, max_compressed=0, record_offset=0;
-  int32_t invalidation_bit_position;
+  int64_t invalidation_bit_position;
 
   PtrInfoBlock block_info;
   InfoBlock info_block;
@@ -2899,6 +2860,13 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
   }
   else
   {
+    // the invalidation bytes are the last bytes of each record, and their output holds all cycles
+    if (invalidation_bytes < 0 || invalidation_bytes > record_size ||
+        (invalidation_bytes && cycles > PY_SSIZE_T_MAX / invalidation_bytes)) {
+      PyErr_Format(PyExc_ValueError, "%zd invalidation bytes do not fit %zd cycles of %zd byte records",
+                   invalidation_bytes, cycles, record_size);
+      return NULL;
+    }
     ref = PyImport_ImportModule("asammdf");
     InvalidationArray = PyObject_GetAttrString(ref, "InvalidationArray");
     Py_XDECREF(ref);
@@ -2941,12 +2909,29 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
       if (PyList_Check(obj)) {
         byte_offset = PyLong_AsLongLong(PyList_GetItem(obj, 0));
         byte_count = PyLong_AsLongLong(PyList_GetItem(obj, 1));
-        invalidation_bit_position = PyLong_AsLong(PyList_GetItem(obj, 2));
+        invalidation_bit_position = PyLong_AsLongLong(PyList_GetItem(obj, 2));
       }
       else {
         byte_offset = PyLong_AsLongLong(PyTuple_GetItem(obj, 0));
         byte_count = PyLong_AsLongLong(PyTuple_GetItem(obj, 1));
-        invalidation_bit_position = PyLong_AsLong(PyTuple_GetItem(obj, 2));
+        invalidation_bit_position = PyLong_AsLongLong(PyTuple_GetItem(obj, 2));
+      }
+
+      // a negative position means no invalidation bit, the others index the invalidation bytes and the cache
+      if (!PyErr_Occurred() && invalidation_bytes && invalidation_bit_position / 8 >= invalidation_bytes) {
+        PyErr_Format(PyExc_ValueError, "invalidation bit position %lld is outside the %zd invalidation bytes",
+                     (long long) invalidation_bit_position, invalidation_bytes);
+      }
+      // each output holds all cycles of the channel
+      if (!PyErr_Occurred() && byte_count && cycles > PY_SSIZE_T_MAX / byte_count) {
+        PyErr_Format(PyExc_ValueError, "%zd cycles of %lld bytes do not fit in memory",
+                     cycles, (long long) byte_count);
+      }
+      if (PyErr_Occurred()) {
+        for (int j=0; j<i; j++) Py_DECREF(signal_info[j].obj);
+        free(signal_info);
+        Py_XDECREF(InvalidationArray);
+        return NULL;
       }
 
       obj = PyByteArray_FromStringAndSize(NULL, byte_count * cycles);
@@ -3111,9 +3096,8 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
         }
       }
 
-      WaitForMultipleObjects(thread_count, hThreads, true, INFINITE);
-
       for (int i=0; i< thread_count; i++) {
+        WaitForSingleObject(hThreads[i], INFINITE);
         CloseHandle(hThreads[i]);
         if (thread_info[i].file_name) PyMem_Free(thread_info[i].file_name);
       }
@@ -3188,7 +3172,7 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
             if (!origin) return NULL;
             Py_INCREF(group_index);
             PyTuple_SetItem(origin, 0, group_index);
-            PyTuple_SetItem(origin, 1, PyLong_FromLong(signal_info[i].invalidation_bit_position));
+            PyTuple_SetItem(origin, 1, PyLong_FromLongLong(signal_info[i].invalidation_bit_position));
             if (inv != Py_None) {
               inv_array = PyObject_CallFunction(
                             InvalidationArray,
@@ -3237,6 +3221,47 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
 }
 
 
+static PyObject *strip_text(PyObject *self, PyObject *args)
+{
+  Py_ssize_t i = 0;
+  Py_ssize_t count, end=-1;
+  PyObject *text, *out;
+  uint8_t *ptr, *text_ptr;
+
+  if (!PyArg_ParseTuple(args, "O", &text))
+  {
+    return NULL;
+  }
+  else
+  {
+
+    if (PyBytes_Check(text)) {
+      count = PyBytes_Size(text);
+      text_ptr = (uint8_t *) PyBytes_AsString(text);
+    }
+    else {
+      count = PyByteArray_Size(text);
+      text_ptr = (uint8_t *) PyByteArray_AsString(text);
+    }
+  
+    for (i = 0, ptr = text_ptr; i < count; i++, ptr++)
+    {
+      if (*ptr <= 32) {
+        if (!*ptr) {
+          break;
+        }
+      }
+      else {
+        end = i;
+      }
+    }
+
+    out = PyBytes_FromStringAndSize((char *) text_ptr, end + 1);
+    return out;
+  }
+}
+
+
 // Our Module's Function Definition struct
 // We require this `NULL` to signal the end of our method
 // definition
@@ -3255,12 +3280,20 @@ static PyMethodDef myMethods[] = {
   {"bytes_dtype_size", bytes_dtype_size, METH_VARARGS, "bytes_dtype_size"},
   {"get_channel_raw_bytes_parallel", get_channel_raw_bytes_parallel, METH_VARARGS, "get_channel_raw_bytes_parallel"},
   {"get_channel_raw_bytes_complete", get_channel_raw_bytes_complete, METH_VARARGS, "get_channel_raw_bytes_complete"},
+  {"strip_text", strip_text, METH_VARARGS, "strip_text"},
   {NULL, NULL, 0, NULL}
 };
 
 
-static PyModuleDef_Slot _asammdf_slots[] = {
-  {0, NULL}
+static PyObject *cutils_exec(PyObject *module)
+{
+    import_array();
+    return 0;
+}
+
+static PyModuleDef_Slot cutils_slots[] = {
+    {Py_mod_exec, cutils_exec},
+    {0, NULL}
 };
 
 // Our Module Definition struct
@@ -3268,14 +3301,11 @@ static struct PyModuleDef cutils = {
   .m_base = PyModuleDef_HEAD_INIT,
   .m_name ="cutils",
   .m_doc ="helper functions written in C for speed",
-  .m_slots = _asammdf_slots,
+  .m_slots = cutils_slots,
   .m_methods = myMethods,
 };
 
-// Initializes our module using our above struct
-PyMODINIT_FUNC PyInit_cutils(void)
-{
-  import_array();
-
-  return PyModuleDef_Init(&cutils);
+PyMODINIT_FUNC PyInit_cutils(void) {
+    return PyModuleDef_Init(&cutils);
 }
+

@@ -64,7 +64,6 @@ LOCAL_TIMEZONE = datetime.datetime.now(datetime.UTC).astimezone().tzinfo
 
 
 DATA_BYTES = re.compile(r"(?P<data>.*?Data ?)Bytes(?P<cntr>_\d+)?")
-
 MONOSPACE_FONT = None
 
 
@@ -149,7 +148,6 @@ class DataFrameStorage:
         self.df_unfiltered = df
         self.tabular = tabular
 
-
         self.sorted_column_name = None
         self.sorted_index_level = None
         self.sort_state = "None"
@@ -189,13 +187,12 @@ class DataFrameStorage:
         }
 
     def cell_and_column_name(self, row, column):
-
         name = self._df.cached_names[column]
 
-        cell = self._df_columns[name][row]      
+        cell = self._df_columns[name][row]
 
-        return cell, name 
-        
+        return cell, name
+
     @property
     def sorted_column_ix(self):
         try:
@@ -1338,6 +1335,7 @@ class TabularBase(Ui_TabularDisplay, QtWidgets.QWidget):
         df.rename(columns=friendly_names, inplace=True)
 
         filters = []
+        _ts = []  # used in pandas query
         count = self.filters.count()
 
         for i in range(count):
@@ -1371,10 +1369,9 @@ class TabularBase(Ui_TabularDisplay, QtWidgets.QWidget):
                     filters.extend((column_name, "!=", column_name))
             else:
                 if column_name == "timestamps" and df["timestamps"].dtype.kind == "M":
-                    ts = pd.Timestamp(target, tz=LOCAL_TIMEZONE)
-                    _ts = ts.tz_convert("UTC").to_datetime64()  # used in pandas query
+                    _ts.append(target)
 
-                    filters.extend((column_name, op, "@_ts"))
+                    filters.extend((column_name, op, f"@_ts[{len(_ts) - 1}]"))
 
                 elif is_byte_array:
                     target = str(target).replace(" ", "").strip('"')
@@ -1390,6 +1387,16 @@ class TabularBase(Ui_TabularDisplay, QtWidgets.QWidget):
 
         if filters:
             try:
+                for n, text in enumerate(_ts):
+                    # one timestamp per condition, entered in the time zone that the column shows
+                    tz = df["timestamps"].dt.tz
+                    entered = pd.Timestamp(text)
+                    if entered is pd.NaT or entered.tzinfo is not None:
+                        _ts[n] = entered if entered is pd.NaT else entered.tz_convert(tz)
+                    else:
+                        _ts[n] = entered.tz_localize(tz, ambiguous=True)
+                        if _ts[n].replace(tzinfo=None) != entered:
+                            raise ValueError(f"{text} does not exist in the time zone {tz}")
                 new_df = df.query(" ".join(filters))
             except:
                 logger.exception(f"Failed to apply filter for tabular window: {' '.join(filters)}")
@@ -1411,32 +1418,31 @@ class TabularBase(Ui_TabularDisplay, QtWidgets.QWidget):
 
         self.tree.pgdf.df_unfiltered.rename(columns=original_names, inplace=True)
 
-    @staticmethod
-    def _format_channel_values(signals):
+    def _prepare_columns(self, signals):
+        # A refreshed selection can contain existing text channels as well as CAN payloads.
         formatted = {}
         for name, column in signals.items():
+            self.signals_descr[name] = 0
             if column.dtype.kind == "O" and (match := DATA_BYTES.fullmatch(name)):
-                length_name = f"{match['data']}Length{match['cntr'] or ''}"
+                lengths = signals.get(f"{match['data']}Length{match['cntr'] or ''}")
                 present = column.notna()
-                sizes = None
-                if length_name in signals:
-                    sizes = [None if pd.isna(size) else int(size) for size in signals.loc[present, length_name]]
-                payloads = column.copy()
-                payloads.loc[present] = csv_bytearray2hex(column.loc[present], sizes)
-                formatted[name] = payloads
+                sizes = None if lengths is None else [None if pd.isna(n) else int(n) for n in lengths.loc[present]]
+                payload = column.copy()
+                payload.loc[present] = csv_bytearray2hex(column.loc[present], sizes)
+                formatted[name] = payload
             elif column.dtype.kind == "S":
                 try:
-                    formatted[name] = npchar.decode(column, "utf-8")
+                    formatted[name] = npchar.decode(column.to_numpy(), "utf-8")
                 except UnicodeDecodeError:
-                    formatted[name] = npchar.decode(column, "latin-1")
-        return signals.assign(**formatted)
+                    formatted[name] = npchar.decode(column.to_numpy(), "latin-1")
+
+        return signals.assign(**formatted) if formatted else signals
 
     def add_new_channels(self, signals, mime_data=None):
         storage = self.tree.pgdf
         ranges = self.ranges.copy()
-        signals = self._format_channel_values(signals)
+        signals = self._prepare_columns(signals)
         for name in signals.columns:
-            self.signals_descr[name] = 0
             ranges.setdefault(name, [])
 
         names = list(signals.columns)
@@ -1469,7 +1475,7 @@ class TabularBase(Ui_TabularDisplay, QtWidgets.QWidget):
 
         if storage.sorted_index_level is not None:
             df = df.sort_index(ascending=storage.sort_state == "Asc")
-        elif storage.sorted_column_name is not None:
+        elif storage.sorted_column_name is not None and storage.sort_state != "None":
             df = df.sort_values(storage.sorted_column_name, ascending=storage.sort_state == "Asc", kind="mergesort")
         storage.df_unfiltered = storage.df = df
         self.ranges = ranges
@@ -1520,9 +1526,7 @@ class TabularBase(Ui_TabularDisplay, QtWidgets.QWidget):
                 else:
                     filter.validate_target()
 
-            delta = pd.to_timedelta(
-                self._original_ts_series.reindex(self.tree.pgdf.df_unfiltered.index), unit="s"
-            )
+            delta = pd.to_timedelta(self._original_ts_series.reindex(self.tree.pgdf.df_unfiltered.index), unit="s")
 
             timestamps = self.start + delta
             self.tree.pgdf.df_unfiltered["timestamps"] = timestamps

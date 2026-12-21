@@ -25,10 +25,10 @@ from .utils import (
     get_fields,
     get_fmt_v3,
     get_text_v3,
+    is_plain_formula,
     lookup_keys,
     MdfException,
     NoRecordInfo,
-    RecordInfo,
     UINT16_u,
     UINT16_uf,
 )
@@ -198,9 +198,9 @@ class Channel:
         "display_name_addr",
         "display_names",
         "dtype",
+        "group",
         "id",
         "index",
-        "group",
         "long_name_addr",
         "max_raw_value",
         "min_raw_value",
@@ -904,7 +904,7 @@ comment: {self.comment}
             if not self.dtype:
                 self.dtype = np.dtype(get_fmt_v3(data_type, size, byte_order))
 
-            self.record_info = RecordInfo(
+            self.record_info = (
                 self.dtype,
                 self.dtype.itemsize,
                 byte_offset,
@@ -1630,7 +1630,8 @@ address: {hex(self.address)}
                     value = self.referenced_blocks[f"text_{i}"]
                     phys_list.append(value)
 
-                phys = np.array(phys_list)
+                # a table with only the default text still gives text samples
+                phys = np.array(phys_list, dtype=bytes)
 
                 default = typing.cast(bytes, self.referenced_blocks["default_addr"])
 
@@ -1754,7 +1755,9 @@ address: {hex(self.address)}
                 NaN = np.nan
                 new_values = evaluate(self.formula)
             except:
-                if lambdify is not None and symbols is not None:
+                if lambdify is not None and not is_plain_formula(self.formula, "X1"):
+                    logger.warning(f"Unsupported conversion formula {self.formula!r}, the raw values are used")
+                elif lambdify is not None and symbols is not None:
                     X_symbol = symbols("X1")
                     expr = lambdify(
                         X_symbol,
