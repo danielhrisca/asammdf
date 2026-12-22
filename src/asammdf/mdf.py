@@ -7143,6 +7143,8 @@ class MDF:
 
         dfs = []
 
+        dbc_cache = {}
+
         for idx in range(groups_count):
             group = self._mdf.groups[idx]
             if group.channel_group.flags & v4c.FLAG_CG_BUS_EVENT:
@@ -7190,12 +7192,16 @@ class MDF:
 
                     frame_map = None
                     if data.attachment and data.attachment[0]:
-                        dbc = load_can_database(data.attachment[1], data.attachment[0])
-                        if dbc:
-                            frame_map = {frame.arbitration_id.id: frame.name for frame in dbc}
+                        if data.attachment[1] in dbc_cache:
+                            dbc, frame_map = dbc_cache[data.attachment[1]]
+                        else:
+                            dbc = load_can_database(data.attachment[1], data.attachment[0])
+                            if dbc:
+                                frame_map = {frame.arbitration_id.id: frame.name for frame in dbc}
 
-                            for name in frame_map.values():
-                                sys.intern(name)
+                                for name in frame_map.values():
+                                    sys.intern(name)
+                            dbc_cache[data.attachment[1]] = dbc, frame_map
 
                     if data.name == "CAN_DataFrame":
                         columns["Bus"] = astype(data["CAN_DataFrame.BusChannel"], "u1")

@@ -1775,6 +1775,8 @@ class WithMDIArea:
     def _add_can_bus_trace_window(self, ranges=None):
         dfs = []
 
+        dbc_cache = {}
+
         if self.mdf.version >= "4.00":
             groups_count = len(self.mdf.groups)
 
@@ -1823,12 +1825,16 @@ class WithMDIArea:
 
                         frame_map = None
                         if data.attachment and data.attachment[0]:
-                            dbc = load_can_database(data.attachment[1], data.attachment[0])
-                            if dbc:
-                                frame_map = {frame.arbitration_id.id: frame.name for frame in dbc}
+                            if data.attachment[1] in dbc_cache:
+                                dbc, frame_map = dbc_cache[data.attachment[1]]
+                            else:
+                                dbc = load_can_database(data.attachment[1], data.attachment[0])
+                                if dbc:
+                                    frame_map = {frame.arbitration_id.id: frame.name for frame in dbc}
 
-                                for name in frame_map.values():
-                                    sys.intern(name)
+                                    for name in frame_map.values():
+                                        sys.intern(name)
+                                dbc_cache[data.attachment[1]] = dbc, frame_map
 
                         if data.name == "CAN_DataFrame":
                             vals = astype(data["CAN_DataFrame.BusChannel"], "u1")
@@ -2318,6 +2324,8 @@ class WithMDIArea:
 
     def _add_lin_bus_trace_window(self, ranges=None):
         dfs = []
+        dbc_cache = {}
+
         if self.mdf.version >= "4.00":
             groups_count = len(self.mdf.groups)
 
@@ -2362,12 +2370,16 @@ class WithMDIArea:
 
                         frame_map = None
                         if data.attachment and data.attachment[0]:
-                            dbc = load_can_database(data.attachment[1], data.attachment[0])
-                            if dbc:
-                                frame_map = {frame.arbitration_id.id: frame.name for frame in dbc}
+                            if data.attachment[1] in dbc_cache:
+                                dbc, frame_map = dbc_cache[data.attachment[1]]
+                            else:
+                                dbc = load_can_database(data.attachment[1], data.attachment[0])
+                                if dbc:
+                                    frame_map = {frame.arbitration_id.id: frame.name for frame in dbc}
 
-                                for name in frame_map.values():
-                                    sys.intern(name)
+                                    for name in frame_map.values():
+                                        sys.intern(name)
+                                dbc_cache[data.attachment[1]] = dbc, frame_map
 
                         if data.name == "LIN_Frame":
                             vals = astype(data["LIN_Frame.BusChannel"], "u1")
