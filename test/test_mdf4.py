@@ -2429,6 +2429,25 @@ class TestMDF4(unittest.TestCase):
             for sig in mdf.iter_get(group=0, index=0):
                 self.assertTrue(sig.timestamps.flags.writeable)
 
+    def test_same_block_address_in_file_and_temporary_file(self) -> None:
+        """Cached blocks of the file must not be used for appended groups."""
+        t = np.arange(1000, dtype=np.float64)
+        path = Path(self.tempdir.name) / "same_address.mf4"
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(np.full(1000, 1.0), t, name="a"))
+            mdf.save(path, overwrite=True)
+
+        with MDF(path) as mdf:
+            address = next(mdf.groups[0].get_data_blocks()).address
+            # pad the temporary file, so that the next block gets the same address
+            tempfile_size = mdf._mdf._tempfile.seek(0, 2)
+            mdf._mdf._tempfile.write(b"\0" * (address - tempfile_size))
+            mdf.append(Signal(np.full(1000, 2.0), t, name="b"))
+            self.assertEqual(next(mdf.groups[1].get_data_blocks()).address, address)
+
+            self.assertTrue(np.array_equal(mdf.get("a").samples, np.full(1000, 1.0)))
+            self.assertTrue(np.array_equal(mdf.get("b").samples, np.full(1000, 2.0)))
+
     def test_load_data_ld_separate_invalidation(self) -> None:
         """LD + separate invalidation must not reuse data original_size.
 

@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Iterator
 from functools import wraps
 import logging
 from pathlib import Path
+import typing
 from typing import Any, Concatenate, Generic, Required
 
 import numpy as np
@@ -12,6 +13,7 @@ from typing_extensions import TypedDict, TypeVar
 
 from . import v2_v3_blocks as v3b
 from . import v4_blocks as v4b
+from .compression_utils import decompress
 from .options import GLOBAL_OPTIONS
 from .types import DbcFileType, StrPath
 from .utils import (
@@ -245,8 +247,10 @@ class DiskCache:
         self.blocks.clear()
 
     def get(self, stream, info):
-        if info.address in self.blocks:
-            return self.blocks[info.address]
+        # the same address can be used in the file and in the temporary file
+        key = stream, info.address, info.block_limit
+        if key in self.blocks:
+            return self.blocks[key]
 
         stream.seek(info.address)
         new_data = stream.read(info.compressed_size)
@@ -262,11 +266,11 @@ class DiskCache:
 
                 if matrix_size != info.original_size:
                     new_data = (
-                        np.frombuffer(new_data[:matrix_size], dtype=uint8).reshape((cols, lines)).T.tobytes()
+                        np.frombuffer(new_data[:matrix_size], dtype=np.uint8).reshape((cols, lines)).T.tobytes()
                         + new_data[matrix_size:]
                     )
                 else:
-                    new_data = np.frombuffer(new_data, dtype=uint8).reshape((cols, lines)).T.tobytes()
+                    new_data = np.frombuffer(new_data, dtype=np.uint8).reshape((cols, lines)).T.tobytes()
 
         if info.block_limit is not None:
             new_data = new_data[:info.block_limit]
@@ -277,12 +281,12 @@ class DiskCache:
         if size <= self.max_size:
             while size + self.size > self.max_size:
 
-                first_address = next(iter(self.blocks))
-                first_data, first_data_size = self.blocks.pop(first_address)
+                first_key = next(iter(self.blocks))
+                first_data, first_data_size = self.blocks.pop(first_key)
                 self.size -= first_data_size
 
             self.size += size
-            self.blocks[info.address] = new_data, size
+            self.blocks[key] = new_data, size
 
         return new_data, size
 

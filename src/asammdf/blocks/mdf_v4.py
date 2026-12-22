@@ -1308,7 +1308,7 @@ class MDF4(MDF_Common[Group]):
                     else:
                         # Keep data ``original_size`` intact; invalidation length is tracked
                         # separately via ``inv_size`` / ``invalidation_original_size``.
-                        new_invalidation_data,  = self._disk_cache.get(stream, invalidation_info)
+                        new_invalidation_data, _ = self._disk_cache.get(stream, invalidation_info)
 
                     inv_size = len(new_invalidation_data)
 
