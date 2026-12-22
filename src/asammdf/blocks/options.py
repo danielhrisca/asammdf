@@ -76,7 +76,7 @@ def set_global_option(opt: _Opt, value: Any) -> None:
 
     if opt == "read_fragment_size":
         GLOBAL_OPTIONS[opt] = int(value)
-    elif opt == "max_disk_cache_size", :
+    elif opt == "max_disk_cache_size":
             GLOBAL_OPTIONS[opt] = max(int(value), 4 * 1024 * 1024)
     elif opt == "write_fragment_size":
         GLOBAL_OPTIONS[opt] = min(int(value), 4 * 1024 * 1024)
