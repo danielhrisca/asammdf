@@ -1,9 +1,12 @@
 #!/usr/bin/env python
 import pathlib
+from pathlib import Path
 from unittest import mock
 
+import numpy as np
 from PySide6 import QtCore, QtTest, QtWidgets
 
+from asammdf import MDF, Signal
 from test.asammdf.gui.test_base import OpenMDF
 from test.asammdf.gui.widgets.test_BaseFileWidget import TestFileWidget
 
@@ -39,6 +42,50 @@ class TestTabModifyAndExport(TestFileWidget):
         with OpenMDF(scrambled_filepath) as mdf_file:
             result = filter(lambda c: c in mdf_file.channels_db, channels)
             self.assertFalse(any(result))
+
+    def test_SaveAndLoadFilterList_NonASCII(self):
+        """
+        Events:
+            - Open 'FileWidget' with a measurement that has non-ASCII channel names.
+            - Go to Tab: "Modify & Export": Index 1
+            - Check all channels, save the channel selection list, clear the selection and load the list
+        Evaluate:
+            - The same channels are checked again
+        """
+        channels = {"Current_\u00b5A", "\u901f\u5ea6"}
+        measurement_file = Path(self.test_workspace, "non_ascii.mf4")
+        lab_file = str(Path(self.test_workspace, "channels.lab"))
+        with MDF() as mdf:
+            mdf.append([Signal(np.arange(3), np.arange(3.0), name=name) for name in sorted(channels)])
+            mdf.save(measurement_file)
+
+        self.setUpFileWidget(measurement_file=str(measurement_file), default=True)
+        self.widget.aspects.setCurrentIndex(1)
+        self.widget.filter_view.setCurrentText("Natural sort")
+        self.processEvents()
+
+        def checked():
+            tree = self.widget.filter_tree
+            items = [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
+            return {item.text(0) for item in items if item.checkState(0) == QtCore.Qt.CheckState.Checked}
+
+        for i in range(self.widget.filter_tree.topLevelItemCount()):
+            item = self.widget.filter_tree.topLevelItem(i)
+            if item.text(0) in channels:
+                item.setCheckState(0, QtCore.Qt.CheckState.Checked)
+        self.assertEqual(checked(), channels)
+
+        with (
+            mock.patch("asammdf.gui.widgets.file.QtWidgets.QFileDialog.getSaveFileName", return_value=(lab_file, None)),
+            mock.patch("asammdf.gui.widgets.file.QtWidgets.QInputDialog.getText", return_value=("Section", True)),
+        ):
+            self.widget.save_filter_list()
+
+        self.widget.clear_filter()
+        self.assertEqual(checked(), set())
+
+        self.widget.load_filter_list(file_name=lab_file)
+        self.assertEqual(checked(), channels)
 
     def test_ExportMDF(self):
         """

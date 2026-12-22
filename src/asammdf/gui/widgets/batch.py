@@ -21,7 +21,7 @@ from ...blocks.v4_constants import (
 from ..dialogs.advanced_search import AdvancedSearch
 from ..dialogs.error_dialog import ErrorDialog
 from ..dialogs.messagebox import MessageBox
-from ..serde import load_channel_names_from_file, load_lab
+from ..serde import load_channel_names_from_file, load_lab, save_channel_list
 from ..ui.batch_widget import Ui_batch_widget
 from ..utils import COMPRESSION_OPTIONS, GREEN, HelperChannel, setup_progress, StaticIcons
 from .database_item import DatabaseItem
@@ -1054,7 +1054,6 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                 if view.currentText() == "Internal file structure":
                     iterator = QtWidgets.QTreeWidgetItemIterator(widget)
 
-
                     while item := iterator.value():
                         iterator += 1
 
@@ -1166,7 +1165,6 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                 if widget.mode == "Natural sort":
                     items = []
                     for i, group in enumerate(mdf.groups):
-
                         items.extend(
                             add_children(
                                 None,
@@ -1582,11 +1580,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                     progress.signals.setLabelText.emit(f'Converting "{source_file}" from {mdf.version} to {version}')
 
                     # convert self.mdf
-                    result = mdf.convert(
-                        version=version,
-                        progress=progress,
-                        columnar_storage=opts.mdf_columnar_storage
-                    )
+                    result = mdf.convert(version=version, progress=progress, columnar_storage=opts.mdf_columnar_storage)
 
                     mdf.close()
                     mdf = result
@@ -1811,8 +1805,8 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                     if item.checkState(0) == QtCore.Qt.CheckState.Checked:
                         signals.append(item.text(0))
 
-            suffix = file_name.suffix.lower()
-            if suffix == ".lab":
+            section_name = None
+            if file_name.suffix.lower() == ".lab":
                 section_name, ok = QtWidgets.QInputDialog.getText(
                     self,
                     "Provide .lab file section name",
@@ -1821,15 +1815,7 @@ class BatchWidget(Ui_batch_widget, QtWidgets.QWidget):
                 if not ok:
                     section_name = "Selected channels"
 
-            with open(file_name, "w") as output:
-                if suffix == ".lab":
-                    output.write("""[SETTINGS]
-Version;V1.1
-MultiRasterSeparator;&
-
-""")
-                    output.write(f"[{section_name}]\n")
-                output.write("\n".join(natsorted(signals)))
+            save_channel_list(file_name, signals, section_name)
 
     def load_filter_list(self, event=None, file_name=None):
         if file_name is None:
@@ -1993,7 +1979,9 @@ MultiRasterSeparator;&
         self.mdf_compression.setCurrentText(self._settings.value("export_batch/MDF/compression", "transposed deflate"))
         self.mdf_split.setChecked(self._settings.value("export_batch/MDF/split_data_blocks", True, type=bool))
         self.mdf_split_size.setValue(self._settings.value("export_batch/MDF/split_size", 4, type=int))
-        self.mdf_columnar_storage.setChecked(self._settings.value("export_batch/MDF/columnar_storage", False, type=bool))
+        self.mdf_columnar_storage.setChecked(
+            self._settings.value("export_batch/MDF/columnar_storage", False, type=bool)
+        )
 
         self.single_time_base.setChecked(self._settings.value("export_batch/HDF5/single_time_base", False, type=bool))
         self.time_from_zero.setChecked(self._settings.value("export_batch/HDF5/time_from_zero", False, type=bool))
