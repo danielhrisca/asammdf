@@ -4236,7 +4236,7 @@ class MDF4(MDF_Common[Group]):
                 ".gzip",
                 ".mf4z",
                 ".zip",
-            ):
+            ): 
                 try:
                     Path(self.name).unlink()
                 except:
@@ -4264,6 +4264,7 @@ class MDF4(MDF_Common[Group]):
         self._cn_data_map.clear()
         self._dbc_cache.clear()
         self.virtual_groups.clear()
+        self._disk_cache.clear()
 
     def _extract_attachment(
         self,
