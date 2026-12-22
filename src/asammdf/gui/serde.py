@@ -1,6 +1,7 @@
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from copy import deepcopy
 import json
+import locale
 from pathlib import Path
 import re
 from traceback import format_exc
@@ -8,6 +9,7 @@ import typing
 from typing import Final, Literal, NotRequired, Union
 
 import lxml.etree
+from natsort import natsorted
 from pyqtgraph import functions as fn
 from PySide6 import QtCore, QtGui
 from typing_extensions import TypedDict
@@ -667,22 +669,50 @@ class ExtendedJsonEncoder(json.JSONEncoder):
             return super().default(obj)
 
 
+def read_text(file: Path | str) -> str:
+    """Read a text file saved as UTF-8 or in the locale encoding."""
+    file = Path(file)
+    try:
+        return file.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        return file.read_text(encoding=locale.getpreferredencoding(False))
+
+
+def save_channel_list(file: Path | str, channels: Iterable[str], lab_section: str | None = None) -> None:
+    """Save the channel names one per line, below a section header if
+    `lab_section` is given.
+
+    The locale encoding is used, unless one of the names has a character that is
+    missing there. The file is then saved as UTF-8.
+    """
+    text = "\n".join(natsorted(channels))
+    if lab_section is not None:
+        text = f"[SETTINGS]\nVersion;V1.1\nMultiRasterSeparator;&\n\n[{lab_section}]\n{text}"
+
+    encoding = locale.getpreferredencoding(False)
+    try:
+        text.encode(encoding)
+    except UnicodeEncodeError:
+        encoding = "utf-8"
+
+    Path(file).write_text(text, encoding=encoding)
+
+
 def load_lab(file: Path) -> dict[str, list[str]]:
     sections: dict[str, list[str]] = {}
-    with open(file) as lab:
-        for line in lab:
-            line = line.strip()
-            if not line:
-                continue
+    for line in read_text(file).split("\n"):
+        line = line.strip()
+        if not line:
+            continue
 
-            if line.startswith("[") and line.endswith("]"):
-                section_name = line.strip("[]")
-                s: list[str] = []
-                sections[section_name] = s
+        if line.startswith("[") and line.endswith("]"):
+            section_name = line.strip("[]")
+            s: list[str] = []
+            sections[section_name] = s
 
-            else:
-                if "s" in locals():
-                    s.append(line)
+        else:
+            if "s" in locals():
+                s.append(line)
 
     return {name: channels for name, channels in sections.items() if channels if name != "SETTINGS"}
 
@@ -724,12 +754,10 @@ def load_channel_names_from_file(file_name: str, lab_section: str = "") -> list[
             channels = info.get("selected_channels", [])
         case ".txt":
             try:
-                with open(file_path) as infile:
-                    info = json.load(infile, cls=ExtendedJsonDecoder)
+                info = json.loads(read_text(file_path), cls=ExtendedJsonDecoder)
                 channels = info.get("selected_channels", [])
             except:
-                with open(file_path) as infile:
-                    channels = [line.strip() for line in infile.readlines()]
-                    channels = [name for name in channels if name]
+                channels = [line.strip() for line in read_text(file_path).split("\n")]
+                channels = [name for name in channels if name]
 
     return sorted(set(channels))

@@ -43,6 +43,8 @@ from ..serde import (
     load_channel_names_from_file,
     load_dsp,
     load_lab,
+    read_text,
+    save_channel_list,
 )
 from ..ui.file_widget import Ui_file_widget
 from ..utils import (
@@ -534,7 +536,7 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
                         "Would you like to load default display file for this measurement file?\n"
                         "The functions defined in the file might contain malicious code. Please review the display file before loading.\n"
                         "See the details",
-                        detailed_text=f'Display file path: {default_display_file}',
+                        detailed_text=f"Display file path: {default_display_file}",
                     )
                 else:
                     result = MessageBox.Yes
@@ -662,7 +664,7 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
 
                 if search_bus.pattern and not search_bus.pattern.search(bus):
                     continue
-                    
+
                 if use_old:
                     bus = None
 
@@ -731,7 +733,7 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
                         name = base_name
 
                 channel_group.setText(0, name)
-                channel_group.setText(1, f'{group.channel_group.cycles_nr} samples')
+                channel_group.setText(1, f"{group.channel_group.cycles_nr} samples")
                 channel_group.setIcon(0, utils.StaticIcons.icon("group"))
                 channel_group.setFlags(
                     channel_group.flags()
@@ -761,7 +763,7 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
             items = []
             for i, virtual_group in enumerate(self.mdf.virtual_groups.values()):
                 entry = i, CHANNEL_GROUP
-                
+
                 channel_group = MinimalTreeItem(entry, origin_uuid=self.uuid)
 
                 idx = self.mdf.virtual_groups_map[virtual_group.groups[0]]
@@ -804,7 +806,7 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
                         name = base_name
 
                 channel_group.setText(0, name)
-                channel_group.setText(1, f'{group.channel_group.cycles_nr} samples')
+                channel_group.setText(1, f"{group.channel_group.cycles_nr} samples")
                 channel_group.setIcon(0, utils.StaticIcons.icon("group"))
                 channel_group.setFlags(
                     channel_group.flags()
@@ -1283,13 +1285,11 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
 
             elif extension == ".txt":
                 try:
-                    with open(file_name) as infile:
-                        info = json.load(infile, cls=ExtendedJsonDecoder)
+                    info = json.loads(read_text(file_name), cls=ExtendedJsonDecoder)
                     channels = info.get("selected_channels", [])
                 except:
-                    with open(file_name) as infile:
-                        channels = [line.strip() for line in infile.readlines()]
-                        channels = [name for name in channels if name]
+                    channels = [line.strip() for line in read_text(file_name).split("\n")]
+                    channels = [name for name in channels if name]
                     info = {
                         "selected_channels": [],
                         "windows": [
@@ -1633,8 +1633,8 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
                     if item.checkState(0) == QtCore.Qt.CheckState.Checked:
                         signals.append(item.name)
 
-            suffix = file_name.suffix.lower()
-            if suffix == ".lab":
+            section_name = None
+            if file_name.suffix.lower() == ".lab":
                 section_name, ok = QtWidgets.QInputDialog.getText(
                     self,
                     "Provide .lab file ASAP section name",
@@ -1643,15 +1643,7 @@ class FileWidget(WithMDIArea, Ui_file_widget, QtWidgets.QWidget):
                 if not ok:
                     section_name = "Selected channels"
 
-            with open(file_name, "w") as output:
-                if suffix == ".lab":
-                    output.write("""[SETTINGS]
-Version;V1.1
-MultiRasterSeparator;&
-
-""")
-                    output.write(f"[{section_name}]\n")
-                output.write("\n".join(natsorted(signals)))
+            save_channel_list(file_name, signals, section_name)
 
     def load_filter_list(self, event=None, file_name=None):
         if file_name is None:
@@ -2108,7 +2100,9 @@ MultiRasterSeparator;&
             kwargs={},
         )
 
-    def extract_bus_logging_thread(self, file_name, suffix, database_files, version, compression, columnar_storage, progress):
+    def extract_bus_logging_thread(
+        self, file_name, suffix, database_files, version, compression, columnar_storage, progress
+    ):
         file_name = Path(file_name).with_suffix(suffix)
 
         progress.signals.setWindowIcon.emit("down")

@@ -15,11 +15,60 @@ import pandas as pd
 from PySide6 import QtCore, QtTest, QtWidgets
 import scipy
 
+from asammdf import MDF, Signal
 from test.asammdf.gui.test_base import OpenHDF5, OpenMDF, safe_setup
 from test.asammdf.gui.widgets.test_BaseBatchWidget import TestBatchWidget
 
 # Note: If it's possible and make sense, use self.subTests
 # to avoid initializing widgets multiple times and consume time.
+
+
+class TestFilterList(TestBatchWidget):
+    def test_SaveAndLoadFilterList_NonASCII(self):
+        """
+        Events:
+            - Open 'BatchWidget' with a measurement that has non-ASCII channel names.
+            - Go to Tab: "Modify & Export": Index 1
+            - Check all channels, save the channel selection list, clear the selection and load the list
+        Evaluate:
+            - The same channels are checked again
+        """
+        channels = {"Current_\u00b5A", "\u901f\u5ea6"}
+        measurement_file = Path(self.test_workspace, "non_ascii.mf4")
+        lab_file = str(Path(self.test_workspace, "channels.lab"))
+        with MDF() as mdf:
+            mdf.append([Signal(np.arange(3), np.arange(3.0), name=name) for name in sorted(channels)])
+            mdf.save(measurement_file)
+
+        self.setUpBatchWidget(measurement_files=[str(measurement_file)])
+        self.widget.aspects.setCurrentIndex(1)
+        self.widget.filter_view.setCurrentText("Natural sort")
+        self.processEvents()
+
+        def checked():
+            tree = self.widget.filter_tree
+            items = [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
+            return {item.text(0) for item in items if item.checkState(0) == QtCore.Qt.CheckState.Checked}
+
+        for i in range(self.widget.filter_tree.topLevelItemCount()):
+            item = self.widget.filter_tree.topLevelItem(i)
+            if item.text(0) in channels:
+                item.setCheckState(0, QtCore.Qt.CheckState.Checked)
+        self.assertEqual(checked(), channels)
+
+        with (
+            mock.patch(
+                "asammdf.gui.widgets.batch.QtWidgets.QFileDialog.getSaveFileName", return_value=(lab_file, None)
+            ),
+            mock.patch("asammdf.gui.widgets.batch.QtWidgets.QInputDialog.getText", return_value=("Section", True)),
+        ):
+            self.widget.save_filter_list()
+
+        self.widget.clear_filter()
+        self.assertEqual(checked(), set())
+
+        self.widget.load_filter_list(file_name=lab_file)
+        self.assertEqual(checked(), channels)
 
 
 class TestPushButtonScrambleTexts(TestBatchWidget):
