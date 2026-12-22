@@ -61,6 +61,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         "index",
         "read_split_count",
         "record",
+        "_record_size",
         "record_size_map",
         "signal_invalidation_bits_nr",
         "signal_types",
@@ -92,6 +93,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         self.data_location: int
         self.index = index
         self._version = version
+        self._record_size = -1
 
     def adjust_cycles(self, cycles):
         channel_group = self.channel_group
@@ -207,12 +209,15 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
             yield from blocks
 
     def record_size(self):
+        if self._record_size == -1:
 
-        size = self.channel_group.samples_byte_nr
-        if not self.uses_ld and self._version >= 4:
-            size += self.channel_group.invalidation_bytes_nr
+            size = self.channel_group.samples_byte_nr
+            if not self.uses_ld and self._version >= 4:
+                size += self.channel_group.invalidation_bytes_nr
 
-        return size
+            self._record_size = size
+
+        return self._record_size
 
 
 GroupV3 = Group[v3b.DataGroup, v3b.ChannelGroup, v3b.Channel, v3b.ChannelDependency, list[int]]
