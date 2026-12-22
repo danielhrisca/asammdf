@@ -1165,8 +1165,6 @@ class MDF4(MDF_Common[Group]):
     ) -> Iterator[Fragment]:
         """Get group's data block bytes."""
 
-        cc = 0
-
         offset = 0
         invalidation_offset = 0
         has_yielded = False
@@ -1255,10 +1253,6 @@ class MDF4(MDF_Common[Group]):
             cur_invalidation_size = 0
             invalidation_data: list[bytes] = []
 
-            tt = perf_counter()
-            ss = 0
-            cc = 0
-
             for info in group.data_blocks:
                 (
                     address,
@@ -1301,9 +1295,6 @@ class MDF4(MDF_Common[Group]):
 
                 seek(address)
                 new_data: bytes | memoryview[int] = read(typing.cast(int, compressed_size))
-
-                cc += 1
-                ss += original_size
 
                 if block_type:
                     new_data = decompress(new_data, block_type, original_size)
@@ -1514,12 +1505,6 @@ class MDF4(MDF_Common[Group]):
                     if record_count is not None and cur_size >= record_count:
                         finished = True
                         break
-
-                if (vv := (perf_counter() - tt)) > 10:
-                    print(f"{ss / 1024 / 1024 / vv:.6f} MB/s {cc=} {vv=}")
-                    cc = 0
-                    ss = 0
-                    tt = perf_counter()
 
             if cur_size:
                 data_ = bytes(block) if block else buffer[:cur_size]
