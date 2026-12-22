@@ -1161,7 +1161,6 @@ class MDF4(MDF_Common[Group]):
         group: Group,
         record_offset: int = 0,
         record_count: int | None = None,
-        optimize_read: bool = False,
     ) -> Iterator[Fragment]:
         """Get group's data block bytes."""
 
@@ -1293,29 +1292,7 @@ class MDF4(MDF_Common[Group]):
                             invalidation_offset += typing.cast(int, invalidation_info.original_size)
                     continue
 
-                seek(address)
-                new_data: bytes | memoryview[int] = read(typing.cast(int, compressed_size))
-
-                if block_type:
-                    new_data = decompress(new_data, block_type, original_size)
-
-                    if block_type % 2 == 0:
-                        # tranposed data
-                        cols = typing.cast(int, param)
-                        lines = original_size // cols
-                        matrix_size = lines * cols
-
-                        if matrix_size != original_size:
-                            new_data = (
-                                frombuffer(new_data[:matrix_size], dtype=uint8).reshape((cols, lines)).T.tobytes()
-                                + new_data[matrix_size:]
-                            )
-                        else:
-                            new_data = frombuffer(new_data, dtype=uint8).reshape((cols, lines)).T.tobytes()
-
-                if block_limit is not None:
-                    new_data = new_data[:block_limit]
-                    original_size = len(new_data)
+                new_data, original_size = self._disk_cache.get(stream, info)
 
                 if len(new_data) > split_size - cur_size:
                     new_data = memoryview(new_data)
@@ -1329,42 +1306,9 @@ class MDF4(MDF_Common[Group]):
                         new_invalidation_data = b"\0" * (count * invalidation_size)
 
                     else:
-                        seek(invalidation_info.address)
-                        compressed_size = typing.cast(int, invalidation_info.compressed_size)
-                        new_invalidation_data = read(compressed_size)
                         # Keep data ``original_size`` intact; invalidation length is tracked
                         # separately via ``inv_size`` / ``invalidation_original_size``.
-                        invalidation_original_size = typing.cast(int, invalidation_info.original_size)
-
-                        if invalidation_info.block_type:
-                            new_invalidation_data = decompress(
-                                new_invalidation_data, invalidation_info.block_type, invalidation_original_size
-                            )
-
-                            if invalidation_info.block_type % 2 == 0:
-                                # tranposed data
-                                cols = typing.cast(int, invalidation_info.param)
-                                lines = invalidation_original_size // cols
-                                matrix_size = lines * cols
-
-                                if matrix_size != invalidation_original_size:
-                                    new_invalidation_data = (
-                                        frombuffer(new_invalidation_data[:matrix_size], dtype=uint8)
-                                        .reshape((cols, lines))
-                                        .T.ravel()
-                                        .tobytes()
-                                        + new_invalidation_data[matrix_size:]
-                                    )
-                                else:
-                                    new_invalidation_data = (
-                                        frombuffer(new_invalidation_data, dtype=uint8)
-                                        .reshape((cols, lines))
-                                        .T.ravel()
-                                        .tobytes()
-                                    )
-
-                        if invalidation_info.block_limit is not None:
-                            new_invalidation_data = new_invalidation_data[: invalidation_info.block_limit]
+                        new_invalidation_data,  = self._disk_cache.get(stream, invalidation_info)
 
                     inv_size = len(new_invalidation_data)
 
@@ -7871,7 +7815,7 @@ class MDF4(MDF_Common[Group]):
                 ):
                     continue
 
-                data = self._load_data(group, optimize_read=False)
+                data = self._load_data(group)
 
                 for fragment in data:
                     self._set_temporary_master(None)
@@ -8248,7 +8192,7 @@ class MDF4(MDF_Common[Group]):
                 ):
                     continue
 
-                data = self._load_data(group, optimize_read=False)
+                data = self._load_data(group)
 
                 for fragment in data:
                     self._set_temporary_master(None)
@@ -10055,7 +9999,7 @@ class MDF4(MDF_Common[Group]):
             self._set_temporary_master(None)
 
         elif dbc is None:
-            data = self._load_data(group, optimize_read=False)
+            data = self._load_data(group)
 
             for fragment in data:
                 self._set_temporary_master(None)
@@ -10112,7 +10056,7 @@ class MDF4(MDF_Common[Group]):
 
             msg_map = {}
 
-            data = self._load_data(group, optimize_read=False)
+            data = self._load_data(group)
 
             for fragment in data:
                 self._set_temporary_master(None)
@@ -10299,7 +10243,7 @@ class MDF4(MDF_Common[Group]):
                 break
 
         if dbc is None:
-            data = self._load_data(group, optimize_read=False)
+            data = self._load_data(group)
 
             for fragment in data:
                 self._set_temporary_master(None)
@@ -10332,7 +10276,7 @@ class MDF4(MDF_Common[Group]):
 
             msg_map: dict[tuple[int | None, int | None, bool, int | None, str | None, int, int], int] = {}
 
-            data = self._load_data(group, optimize_read=False)
+            data = self._load_data(group)
 
             for fragment in data:
                 self._set_temporary_master(None)

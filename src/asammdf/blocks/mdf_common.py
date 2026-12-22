@@ -12,6 +12,7 @@ from typing_extensions import TypedDict, TypeVar
 
 from . import v2_v3_blocks as v3b
 from . import v4_blocks as v4b
+from .options import GLOBAL_OPTIONS
 from .types import DbcFileType, StrPath
 from .utils import (
     ChannelsDB,
@@ -232,6 +233,60 @@ GroupV4 = Group[
 _Group = TypeVar("_Group", GroupV3, GroupV4)
 
 
+class DiskCache:
+
+    def __init__(self, max_size=GLOBAL_OPTIONS["max_disk_cache_size"]):
+        self.size = 0
+        self.max_size = max_size
+        self.blocks = {}
+
+    def clear(self):
+        self.size = 0
+        self.blocks.clear()
+
+    def get(self, stream, info):
+        if info.address in self.blocks:
+            return self.blocks[info.address]
+
+        stream.seek(info.address)
+        new_data = stream.read(info.compressed_size)
+
+        if info.block_type:
+            new_data = decompress(new_data, info.block_type, info.original_size)
+
+            if info.block_type % 2 == 0:
+                # tranposed data
+                cols = typing.cast(int, info.param)
+                lines = info.original_size // cols
+                matrix_size = lines * cols
+
+                if matrix_size != info.original_size:
+                    new_data = (
+                        np.frombuffer(new_data[:matrix_size], dtype=uint8).reshape((cols, lines)).T.tobytes()
+                        + new_data[matrix_size:]
+                    )
+                else:
+                    new_data = np.frombuffer(new_data, dtype=uint8).reshape((cols, lines)).T.tobytes()
+
+        if info.block_limit is not None:
+            new_data = new_data[:info.block_limit]
+            size = len(new_data)
+        else:
+            size = info.original_size
+
+        if size <= self.max_size:
+            while size + self.size > self.max_size:
+
+                first_address = next(iter(self.blocks))
+                first_data, first_data_size = self.blocks.pop(first_address)
+                self.size -= first_data_size
+
+            self.size += size
+            self.blocks[info.address] = new_data, size
+
+        return new_data, size
+
+
 class MDF_Common(ABC, Generic[_Group]):
     """Common methods for MDF objects."""
 
@@ -239,6 +294,7 @@ class MDF_Common(ABC, Generic[_Group]):
         self.groups: list[_Group] = []
         self.channels_db = ChannelsDB()
         self._raise_on_multiple_occurrences = raise_on_multiple_occurrences
+        self._disk_cache = DiskCache()
 
     def _set_temporary_master(self, master: NDArray[Any] | None) -> None:
         self._master = master

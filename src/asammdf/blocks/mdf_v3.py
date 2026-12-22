@@ -297,7 +297,6 @@ class MDF3(MDF_Common[Group]):
         group: Group,
         record_offset: int = 0,
         record_count: int | None = None,
-        optimize_read: bool = True,
     ) -> Iterator[tuple[bytes, int, int | None]]:
         """Get group's data block bytes."""
         has_yielded = False

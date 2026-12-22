@@ -19,6 +19,7 @@ class FloatInterpolation(IntEnum):
 
 
 class _GlobalOptions(TypedDict):
+    max_disk_cache_size: int
     read_fragment_size: int
     write_fragment_size: int
     use_display_names: bool
@@ -35,6 +36,7 @@ class _GlobalOptions(TypedDict):
 
 
 GLOBAL_OPTIONS: Final[_GlobalOptions] = {
+    "max_disk_cache_size": 64 * 1024 * 1024,
     "read_fragment_size": 256 * 1024 * 1024,
     "write_fragment_size": 4 * 1024 * 1024,
     "use_display_names": True,
@@ -51,6 +53,7 @@ GLOBAL_OPTIONS: Final[_GlobalOptions] = {
 }
 
 _Opt = Literal[
+    "max_disk_cache_size",
     "read_fragment_size",
     "write_fragment_size",
     "use_display_names",
@@ -73,6 +76,8 @@ def set_global_option(opt: _Opt, value: Any) -> None:
 
     if opt == "read_fragment_size":
         GLOBAL_OPTIONS[opt] = int(value)
+    elif opt == "max_disk_cache_size", :
+            GLOBAL_OPTIONS[opt] = max(int(value), 4 * 1024 * 1024)
     elif opt == "write_fragment_size":
         GLOBAL_OPTIONS[opt] = min(int(value), 4 * 1024 * 1024)
     elif opt in (
