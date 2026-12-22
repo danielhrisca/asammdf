@@ -18,6 +18,7 @@ import shutil
 import sys
 import tempfile
 from tempfile import gettempdir
+from time import perf_counter
 from traceback import format_exc
 import typing
 from typing import Any, BinaryIO, Final, Literal, overload, SupportsBytes, TYPE_CHECKING, Unpack
@@ -1163,8 +1164,6 @@ class MDF4(MDF_Common[Group]):
         optimize_read: bool = False,
     ) -> Iterator[Fragment]:
         """Get group's data block bytes."""
-
-        from time import perf_counter
 
         cc = 0
 
@@ -4912,28 +4911,19 @@ class MDF4(MDF_Common[Group]):
                         # float64 like get_master
                         timestamps = timestamps.astype(float64, copy=False)
                 else:
-                    if (
-                        data
-                        and (fast_path := channel.fast_path) is not None
-                        and not master_is_required
-                        and ignore_invalidation_bits
-                        and not raster
-                    ):
-                        samples, timestamps, invalidation_bits, encoding = self._fast_scalar_path(*fast_path, data)
-                    else:
-                        samples, timestamps, invalidation_bits, encoding = self._get_scalar(
-                            channel=channel,
-                            group=grp,
-                            group_index=gp_nr,
-                            channel_index=ch_nr,
-                            dependency_list=dependency_list,
-                            raster=raster,
-                            data=data,
-                            ignore_invalidation_bits=ignore_invalidation_bits,
-                            record_offset=record_offset,
-                            record_count=record_count,
-                            master_is_required=master_is_required,
-                        )
+                    samples, timestamps, invalidation_bits, encoding = self._get_scalar(
+                        channel=channel,
+                        group=grp,
+                        group_index=gp_nr,
+                        channel_index=ch_nr,
+                        dependency_list=dependency_list,
+                        raster=raster,
+                        data=data,
+                        ignore_invalidation_bits=ignore_invalidation_bits,
+                        record_offset=record_offset,
+                        record_count=record_count,
+                        master_is_required=master_is_required,
+                    )
 
         else:
             samples = vals
@@ -6113,24 +6103,6 @@ class MDF4(MDF_Common[Group]):
                             view = np.dtype(f"{channel_dtype.byteorder}i{vals.itemsize}")
                             if view != vals.dtype:
                                 vals = vals.view(view)
-
-                    elif (
-                        channel_type == v4c.CHANNEL_TYPE_VALUE
-                        # the fast path returns the raw bytes, CANopen values are decoded further down
-                        and data_type not in (v4c.DATA_TYPE_CANOPEN_DATE, v4c.DATA_TYPE_CANOPEN_TIME)
-                        and channel.fast_path is None
-                    ):
-                        channel.fast_path = (
-                            gp_nr,
-                            record_size,
-                            byte_offset,
-                            byte_size,
-                            channel.pos_invalidation_bit if channel_invalidation_present else -1,
-                            # data_type,
-                            # channel_type,
-                            # bit_count,
-                            dtype_,
-                        )
 
                 else:
                     vals = self._get_not_byte_aligned_data(data_bytes, grp, ch_nr)

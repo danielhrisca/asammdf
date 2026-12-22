@@ -1308,7 +1308,6 @@ class Channel:
         "default_X_dg_addr",
         "display_names",
         "dtype",
-        "fast_path",
         "flags",
         "group",
         "id",
@@ -1941,7 +1940,6 @@ class Channel:
             del self.display_names[self.name]
 
         self.standard_C_size = True
-        self.fast_path: tuple[int, int, int, int, int, np.dtype[Any]] | None = None
         self.prepare_record_info()
 
     def __getitem__(self, item: str) -> object:
