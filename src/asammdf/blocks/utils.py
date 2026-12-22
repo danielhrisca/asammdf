@@ -2186,7 +2186,7 @@ if sys.platform == "win32":
                 return os.write(self.file, line)
 
 
-def validate_blocks(blocks: list[DataBlockInfo], record_size: int, file_limit: int | None) -> bool:
+def validate_blocks(blocks: list[DataBlockInfo], record_size: int, file_limit: int | None, consider_total_size: bool = True) -> bool:
     location = None
     size = 0
     for block in blocks:
@@ -2212,7 +2212,7 @@ def validate_blocks(blocks: list[DataBlockInfo], record_size: int, file_limit: i
 
         size += block.original_size
 
-    if size < 200 * 1024 * 1024:
+    if consider_total_size and size < 200 * 1024 * 1024:
         return False
     else:
         return True

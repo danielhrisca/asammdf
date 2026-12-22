@@ -4757,7 +4757,7 @@ class MDF:
             blocks = grp.data_blocks
             record_size = grp.record_size()
             file_limit = self._mdf.file_limit if grp.data_location == v4c.LOCATION_ORIGINAL_FILE else None
-            if not validate_blocks(blocks, record_size, file_limit):
+            if not validate_blocks(blocks, record_size, file_limit, consider_total_size=len(grp.channels) < 100):
                 return self._select_fallback(
                     channels, record_offset, raw, copy_master, ignore_value2text_conversions, record_count, validate
                 )
