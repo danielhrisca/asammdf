@@ -23,7 +23,7 @@ Tips
 
 Selective channel loading
 =========================
-Since asammdf 6.1.0 you can use the `channels` argument to perform a selective channel loading. Only the metadata
+In asammdf versions 6.1.0 up to 8.8.x you can use the `channels` argument to perform a selective channel loading. Only the metadata
 of channels found in the selection iterable will be preserved after loading the file. This can yield a big
 speed improvement for loading the file, but also when performing operations with the `MDF` object (for example
 `select`, `get`, etc.).
@@ -32,6 +32,8 @@ speed improvement for loading the file, but also when performing operations with
 
     required_channels = ["Speed", "Acceleration", "Force"]
     mdf = MDF("input.mf4", channels=required_channels)
+
+This option was removed starting with asammdf 9.0.0
 
 
 Data coupling
