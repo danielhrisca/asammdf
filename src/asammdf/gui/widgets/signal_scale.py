@@ -145,6 +145,10 @@ class ScaleDialog(Ui_ScaleDialog, QtWidgets.QDialog):
             x = self.samples.plot_timestamps
             y = self.samples.plot_samples.copy()
 
+            if self.samples.has_text_gaps:
+                valid = np.isfinite(y)
+                x, y = x[valid], y[valid]
+
         ys = y_top
         y_scale = (y_top - y_bottom) / PLOT_HEIGTH
 

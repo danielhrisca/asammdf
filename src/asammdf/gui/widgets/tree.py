@@ -2540,8 +2540,7 @@ class ChannelsTreeItem(QtWidgets.QTreeWidgetItem):
                         self.signal.raw_samples = self.signal.samples
                         self.signal.phys_samples = samples
                 else:
-                    self.signal.text_conversion = self.signal.conversion
-                    self.signal.phys_samples = self.signal.raw_samples = self.signal.samples
+                    self.signal.set_text_conversion()
 
                 self.unit = conversion.unit
             else:
@@ -2775,7 +2774,8 @@ class ChannelsTreeItem(QtWidgets.QTreeWidgetItem):
                 self.setText(self.ValueColumn, text)
             else:
                 if self.signal.text_conversion and self.mode == "phys":
-                    value = self.signal.text_conversion.convert([value], as_bytes=True)[0]
+                    if not self.signal.has_text_gaps or np.isnan(value):
+                        value = self.signal.text_conversion.convert([raw_value], as_bytes=True)[0]
                     if isinstance(value, bytes):
                         try:
                             text = value.decode("utf-8", errors="replace")
