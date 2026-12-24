@@ -1128,10 +1128,10 @@ class Signal:  # noqa: PLW1641
         return self.__apply_func(other, "__floordiv__")
 
     def __ifloordiv__(self, other: Union["Signal", NDArray[Any], float] | None) -> "Signal":
-        return self.__truediv__(other)
+        return self.__floordiv__(other)
 
     def __rfloordiv__(self, other: Union["Signal", NDArray[Any], float] | None) -> "Signal":
-        return 1 / self.__apply_func(other, "__rfloordiv__")
+        return self.__apply_func(other, "__rfloordiv__")
 
     def __mod__(self, other: Union["Signal", NDArray[Any], float] | None) -> "Signal":
         return self.__apply_func(other, "__mod__")
