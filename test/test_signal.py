@@ -504,6 +504,22 @@ class TestSignal(unittest.TestCase):
         res = s
         self.assertTrue(np.array_equal(res.samples, target))
 
+    def test_floordiv(self) -> None:
+        s = Signal(np.array([5, 7, 9], dtype="<i4"), np.arange(3, dtype="<f8"), name="S")
+
+        res = s // 2
+        self.assertTrue(np.array_equal(res.samples, np.array([2, 3, 4], dtype="<i4")))
+
+        s_inplace = s.copy()
+        s_inplace //= 2
+        self.assertTrue(np.array_equal(s_inplace.samples, np.array([2, 3, 4], dtype="<i4")))
+        self.assertEqual(s_inplace.samples.dtype, np.dtype("<i4"))
+
+        s2 = Signal(np.array([2, 3, 4], dtype="<i4"), np.arange(3, dtype="<f8"), name="S")
+        res = 10 // s2
+        self.assertTrue(np.array_equal(res.samples, np.array([5, 3, 2], dtype="<i4")))
+        self.assertEqual(res.samples.dtype, np.dtype("<i4"))
+
     def test_pow(self) -> None:
         s = Signal(np.arange(1, 5, dtype="<f4"), np.arange(1, 5, dtype="<f8"), name="S")
 
