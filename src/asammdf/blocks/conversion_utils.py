@@ -316,7 +316,7 @@ def inverse_conversion(
         kwargs: v4b.ChannelConversionKwargs = {
             "conversion_type": v4c.CONVERSION_TYPE_LIN,
             "a": 1 / typing.cast(float, conversion_dict["a"]),
-            "b": typing.cast(float, conversion_dict["b"]) / typing.cast(float, conversion_dict["a"]),
+            "b": -typing.cast(float, conversion_dict["b"]) / typing.cast(float, conversion_dict["a"]),
         }
         conv = v4b.ChannelConversion(**kwargs)
 
@@ -391,12 +391,15 @@ def from_dict(conversion_dict: v4b.ChannelConversionKwargs | dict[str, object] |
         conversion = v4b.ChannelConversion(**conversion_dict)
 
     elif "raw_0" in conversion_dict and "phys_0" in conversion_dict:
-        conversion_dict["conversion_type"] = v4c.CONVERSION_TYPE_TAB
+        interpolation = (
+            conversion_dict.get("interpolation", False)
+            or conversion_dict.get("conversion_type") == v4c.CONVERSION_TYPE_TABI
+        )
         nr = 0
         while f"phys_{nr}" in conversion_dict:
             nr += 1
         conversion_dict["val_param_nr"] = nr * 2
-        if conversion_dict.get("interpolation", False):
+        if interpolation:
             conversion_dict["conversion_type"] = v4c.CONVERSION_TYPE_TABI
         else:
             conversion_dict["conversion_type"] = v4c.CONVERSION_TYPE_TAB
