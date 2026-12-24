@@ -6,7 +6,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from asammdf import Signal
-from asammdf.blocks.conversion_utils import from_dict
+from asammdf.blocks import v4_blocks as v4b
+from asammdf.blocks import v4_constants as v4c
+from asammdf.blocks.conversion_utils import from_dict, inverse_conversion, to_dict
 from asammdf.blocks.utils import MdfException
 from asammdf.signal import convert, has_conversion
 
@@ -503,6 +505,23 @@ class TestSignal(unittest.TestCase):
         s /= 0.5
         res = s
         self.assertTrue(np.array_equal(res.samples, target))
+
+    def test_from_dict_tabi_roundtrip(self) -> None:
+        tabi = v4b.ChannelConversion(
+            conversion_type=v4c.CONVERSION_TYPE_TABI,
+            val_param_nr=4,
+            raw_0=0.0,
+            phys_0=0.0,
+            raw_1=10.0,
+            phys_1=100.0,
+        )
+        restored = from_dict(to_dict(tabi))
+        self.assertEqual(restored.conversion_type, v4c.CONVERSION_TYPE_TABI)
+        self.assertTrue(np.allclose(restored.convert(np.array([5.0])), [50.0]))
+
+    def test_inverse_linear_conversion(self) -> None:
+        inverse = inverse_conversion({"a": 2.0, "b": 3.0})
+        self.assertTrue(np.allclose(inverse.convert(np.array([3.0, 7.0])), [0.0, 2.0]))
 
     def test_pow(self) -> None:
         s = Signal(np.arange(1, 5, dtype="<f4"), np.arange(1, 5, dtype="<f8"), name="S")
