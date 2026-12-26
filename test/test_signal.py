@@ -45,6 +45,22 @@ class TestSignal(unittest.TestCase):
         with self.assertRaises(MdfException):
             Signal(np.array([]), np.array([]))
 
+    def test_getitem_integer_index(self) -> None:
+        signal = Signal(
+            np.arange(1000, 1300),
+            np.arange(300.0),
+            name="x",
+            invalidation_bits=np.arange(300) % 2 == 0,
+        )
+
+        for index, position in ((-1, 299), (-300, 0), (2, 2), (np.int64(-1), 299), (np.uint8(255), 255)):
+            item = signal[index]
+            self.assertEqual(item.samples.tolist(), [1000 + position])
+            self.assertEqual(item.timestamps.tolist(), [position])
+            self.assertEqual(item.invalidation_bits.tolist(), [position % 2 == 0])
+
+        self.assertEqual(len(signal[300]), 0)
+
     def test_cut_int(self) -> None:
         s = Signal(np.arange(5), np.arange(5, dtype="<f8"), name="S")
 
