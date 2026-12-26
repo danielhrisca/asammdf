@@ -724,6 +724,20 @@ class TestMDF(unittest.TestCase):
                 if isinstance(inp, BytesIO):
                     inp.close()
 
+    def test_cleanup_timestamps_drops_implausible_samples(self) -> None:
+        with MDF(version="4.10") as mdf:
+            mdf.append([Signal(np.arange(6), np.array([-2.0, 0.0, 1.0, 1e9, 2.0, np.inf]), name="some")])
+            mdf.append([Signal(np.arange(3), np.array([1e9, 2e9, 3e9]), name="none")])
+
+            # read each group in one piece and in fragments of two records
+            for read_fragment_size in (0, 32):
+                mdf.configure(read_fragment_size=read_fragment_size)
+                with mdf.cleanup_timestamps(-10, 100) as out:
+                    some = out.get("some")
+                    self.assertEqual(some.timestamps.tolist(), [-2.0, 0.0, 1.0, 2.0])
+                    self.assertEqual(some.samples.tolist(), [0, 1, 2, 4])
+                    self.assertEqual(len(out.get("none")), 0)
+
     def test_select(self) -> None:
         print("MDF select tests")
 
