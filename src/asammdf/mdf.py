@@ -6974,12 +6974,11 @@ class MDF:
                             all_ok, indices = plausible_timestamps(t, minimum, maximum, exp_min, exp_max)
                             if not all_ok:
                                 t = t[indices]
-                                if len(t):
-                                    for sig in sigs:
-                                        sig.samples = sig.samples[indices]
-                                        sig.timestamps = t
-                                        if sig.invalidation_bits is not None:
-                                            sig.invalidation_bits = InvalidationArray(sig.invalidation_bits[indices])
+                                for sig in sigs:
+                                    sig.samples = sig.samples[indices]
+                                    sig.timestamps = t
+                                    if sig.invalidation_bits is not None:
+                                        sig.invalidation_bits = InvalidationArray(sig.invalidation_bits[indices])
                         cg = self.groups[virtual_group].channel_group
                         cg_nr = out.append(
                             sigs,
@@ -6996,14 +6995,12 @@ class MDF:
                     if len(t):
                         all_ok, indices = plausible_timestamps(t, minimum, maximum, exp_min, exp_max)
                         if not all_ok:
-                            t = t[indices]
-                            if len(t):
-                                for i, (samples, invalidation_bits) in enumerate(sigs):
-                                    if invalidation_bits is not None:
-                                        invalidation_bits = invalidation_bits[indices]
-                                    samples = samples[indices]
+                            for j, (samples, invalidation_bits) in enumerate(sigs):
+                                if invalidation_bits is not None:
+                                    invalidation_bits = invalidation_bits[indices]
+                                samples = samples[indices]
 
-                                    sigs[i] = (samples, invalidation_bits)
+                                sigs[j] = (samples, invalidation_bits)
 
                     out.extend(cg_nr, sigs)
 

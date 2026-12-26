@@ -1985,10 +1985,8 @@ def plausible_timestamps(
         be checked before applying the indexing array.
     """
 
-    exps = np.log10(t)
-    idx = (~np.isnan(t)) & (~np.isinf(t)) & (t >= minimum) & (t <= maximum) & (t == 0) | (
-        (exps >= exp_min) & (exps <= exp_max)
-    )
+    exps = np.log10(np.abs(t))
+    idx = np.isfinite(t) & (t >= minimum) & (t <= maximum) & ((t == 0) | ((exps >= exp_min) & (exps <= exp_max)))
     if not np.all(idx):
         all_ok = False
         return all_ok, idx
