@@ -1073,19 +1073,21 @@ class Signal:  # noqa: PLW1641
         return self
 
     def __neg__(self) -> "Signal":
+        signal = self.physical(copy=False)
         return Signal(
-            np.negative(self.samples),
-            self.timestamps,
-            invalidation_bits=self.invalidation_bits,
-            **self.invariable_attributes(limits=None, extended_limits=None),
+            np.negative(signal.samples),
+            signal.timestamps,
+            invalidation_bits=signal.invalidation_bits,
+            **signal.invariable_attributes(limits=None, extended_limits=None),
         )
 
     def __round__(self, n: int) -> "Signal":
+        signal = self.physical(copy=False)
         return Signal(
-            np.around(self.samples, n),
-            self.timestamps,
-            invalidation_bits=self.invalidation_bits,
-            **self.invariable_attributes(),
+            np.around(signal.samples, n),
+            signal.timestamps,
+            invalidation_bits=signal.invalidation_bits,
+            **signal.invariable_attributes(),
         )
 
     def __sub__(self, other: Union["Signal", NDArray[Any], float] | None) -> "Signal":
@@ -1192,11 +1194,12 @@ class Signal:  # noqa: PLW1641
         return len(self.samples)
 
     def __abs__(self) -> "Signal":
+        signal = self.physical(copy=False)
         return Signal(
-            np.fabs(self.samples),
-            self.timestamps,
-            invalidation_bits=self.invalidation_bits,
-            **self.invariable_attributes(limits=None, extended_limits=None),
+            np.fabs(signal.samples),
+            signal.timestamps,
+            invalidation_bits=signal.invalidation_bits,
+            **signal.invariable_attributes(limits=None, extended_limits=None),
         )
 
     @overload

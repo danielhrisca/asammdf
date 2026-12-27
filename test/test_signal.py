@@ -512,6 +512,18 @@ class TestSignal(unittest.TestCase):
         res = s**3
         self.assertTrue(np.array_equal(res.samples, target))
 
+    def test_unary_operators_use_physical_values(self) -> None:
+        s = Signal(np.array([1, 2], dtype="u1"), np.arange(2.0), name="S", conversion={"a": 0.3, "b": -0.5})
+        physical = s.physical().samples
+
+        for result, target in (
+            (-s, -physical),
+            (abs(s), np.fabs(physical)),
+            (round(s, 0), np.around(physical, 0)),
+        ):
+            self.assertIsNone(result.conversion)
+            np.testing.assert_allclose(result.physical().samples, target)
+
 
 if __name__ == "__main__":
     unittest.main()
