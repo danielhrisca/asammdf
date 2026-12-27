@@ -3772,7 +3772,7 @@ class MDF4(MDF_Common[Group]):
         tell = self._tempfile.tell
         write = self._tempfile.write
 
-        fields: list[tuple[bytes | NDArray[Any], int]] = []
+        fields: list[tuple[NDArray[Any], int]] = []
         inval_bits_map: dict[tuple[int, int], list[InvalidationArray] | InvalidationArray] = {
             InvalidationArray.ORIGIN_UNKNOWN: []
         }
@@ -3967,8 +3967,12 @@ class MDF4(MDF_Common[Group]):
             if not self._use_ld_blocks:
                 fields.append((inval_bits_vals, invalidation_bytes_nr))
 
-        # starting the copy threads takes longer than copying a single record
-        samples_bytes = data_block_from_arrays(fields, added_cycles, THREAD_COUNT if added_cycles > 1 else 1)
+        samples_bytes: bytes | bytearray
+        if added_cycles == 1 and all(field.nbytes == field_size for field, field_size in fields):
+            # starting even one copy thread takes much longer than joining the bytes of a single record
+            samples_bytes = b"".join([field.tobytes() for field, _ in fields])
+        else:
+            samples_bytes = data_block_from_arrays(fields, added_cycles, THREAD_COUNT)
         size = len(samples_bytes)
         samples_view = memoryview(samples_bytes)
 
