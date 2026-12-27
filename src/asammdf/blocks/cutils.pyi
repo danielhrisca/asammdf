@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -26,7 +27,7 @@ def get_channel_raw_bytes_parallel(
     data_block: bytes | bytearray, record_size: int, signals: list[list[int]], thread_count: int = 11
 ) -> list[bytearray]: ...
 def data_block_from_arrays(
-    data_blocks: list[tuple[bytes | NDArray[Any], int]], cycles_obj: int, thread_count: int = 11
+    data_blocks: Sequence[tuple[bytes | NDArray[Any], int]], cycles_obj: int, thread_count: int = 11
 ) -> bytearray: ...
 def bytes_dtype_size(ret: NDArray[Any]) -> int: ...
 def get_channel_raw_bytes_complete(

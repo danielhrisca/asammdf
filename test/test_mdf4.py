@@ -642,6 +642,70 @@ class TestMDF4(unittest.TestCase):
                     np.testing.assert_array_equal(actual.samples, np.concatenate((initial, backing)))
                     np.testing.assert_array_equal(actual.timestamps, timestamps)
 
+    def test_extend_record_by_record(self) -> None:
+        # a single record is joined in Python, more records are copied by cutils
+        t = np.arange(5, dtype="<f8")
+        frame = np.zeros(5, dtype=[("frame.ID", "<u4"), ("frame.DataBytes", "(8,)u1")])
+        frame["frame.ID"] = np.arange(5) + 0x100
+        frame["frame.DataBytes"] = np.arange(40).reshape(5, 8)
+        dates = np.zeros(5, dtype=[(name, "<u2" if name == "ms" else "u1") for name in v4c.CANOPEN_DATE_FIELDS])
+        dates["day"] = np.arange(5) + 1
+        dates["day_of_week"] = 3
+        columns = {
+            "text": np.array([b"a", b"bcd", b"", b"ef", b"ghi"]),
+            "frame": frame,
+            "strided": np.arange(10, dtype=">i2")[::2],
+            "date": dates,
+        }
+        invalid = np.array([False, True, False, True, False])
+
+        def load(mdf: MDF) -> bytes:
+            return b"".join(bytes(fragment.data) for fragment in mdf._mdf._load_data(mdf.groups[0]))
+
+        for version in ("4.10", "4.20"):
+            for mask in (None, invalid):
+                with (
+                    self.subTest(version=version, invalidation=mask is not None),
+                    MDF(version=version) as single,
+                    MDF(version=version) as block,
+                ):
+
+                    def rows(part: slice, mask: Any = mask) -> list[tuple[Any, Any]]:
+                        bits = None if mask is None else mask[part]
+                        return [(t[part], None), *((samples[part], bits) for samples in columns.values())]
+
+                    for mdf in (single, block):
+                        mdf.append(
+                            [
+                                Signal(
+                                    samples[:1],
+                                    t[:1],
+                                    name=name,
+                                    encoding="utf-8" if name == "text" else None,
+                                    invalidation_bits=None if mask is None else mask[:1],
+                                )
+                                for name, samples in columns.items()
+                            ],
+                            common_timebase=True,
+                        )
+                    for i in range(1, 5):
+                        single.extend(0, rows(slice(i, i + 1)))
+                    block.extend(0, rows(slice(1, 5)))
+
+                    self.assertEqual(load(single), load(block))
+                    for name in columns:
+                        actual, expected = single.get(name), block.get(name)
+                        np.testing.assert_array_equal(actual.samples, expected.samples, strict=True)
+                        np.testing.assert_array_equal(actual.timestamps, expected.timestamps, strict=True)
+
+    def test_extend_single_record_rejects_other_lengths(self) -> None:
+        for length in (0, 2):
+            with self.subTest(length=length), MDF(version="4.10") as mdf:
+                mdf.append(Signal(np.array([1.0]), np.array([0.0]), name="value"))
+                with self.assertRaisesRegex(ValueError, "data block size.+does not match"):
+                    mdf.extend(0, [(np.array([1.0]), None), (np.zeros(length), None)])
+                np.testing.assert_array_equal(mdf.get("value").samples, [1.0])
+
     def test_extend_canopen_rejects_wrong_record_size(self) -> None:
         dtype = [(name, "<u2" if name == "ms" else "u1") for name in v4c.CANOPEN_DATE_FIELDS]
         samples = np.zeros(2, dtype=dtype)
