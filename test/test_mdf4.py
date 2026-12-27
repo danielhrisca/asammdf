@@ -659,7 +659,7 @@ class TestMDF4(unittest.TestCase):
         }
         invalid = np.array([False, True, False, True, False])
 
-        def load(mdf: MDF) -> bytes:
+        def load(mdf: Any) -> bytes:
             return b"".join(bytes(fragment.data) for fragment in mdf._mdf._load_data(mdf.groups[0]))
 
         for version in ("4.10", "4.20"):
