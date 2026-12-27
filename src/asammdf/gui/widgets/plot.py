@@ -118,7 +118,9 @@ def monkey_patch_pyqtgraph():
 
 import asammdf.mdf as mdf_module
 
+from ...blocks import v4_constants as v4c
 from ...blocks.utils import NOT_FOUND
+from ...blocks.v4_blocks import ChannelConversion
 from ...signal import Signal
 from .. import serde
 from ..dialogs.define_channel import DefineChannel
@@ -241,25 +243,55 @@ class TimevaseOverview(QtWidgets.QWidget):
             painter.end()
 
 
-def fill_bucket_starts(samples, step):
-    """`positions` compares the samples of each bucket with the first one, so a
-    NaN at the start of a bucket would hide its other samples. Replace it by the
-    next valid sample of the bucket."""
+def scales_values(conversion):
+    """Check if a conversion returns other numbers than the raw values. Texts do
+    not count, so this is False for 0=Off, 1=On and all other values unchanged."""
+    if not isinstance(conversion, ChannelConversion):
+        # a text, None for the raw value, or a conversion of an MDF 3 file, which
+        # never returns texts and numbers together
+        return False
+
+    match conversion.conversion_type:
+        case v4c.CONVERSION_TYPE_NON:
+            return False
+        case v4c.CONVERSION_TYPE_LIN:
+            return (conversion["a"], conversion["b"]) != (1, 0)
+        case v4c.CONVERSION_TYPE_RAT:
+            # x * (P5 * x + P6) / (P5 * x + P6)
+            p1, p2, p3, p4, p5, p6 = (conversion[f"P{i}"] for i in range(1, 7))
+            return not (p3 == p4 == 0 and (p1, p2) == (p5, p6))
+        case v4c.CONVERSION_TYPE_TABX | v4c.CONVERSION_TYPE_RTABX | v4c.CONVERSION_TYPE_BITFIELD:
+            return any(scales_values(block) for block in conversion.referenced_blocks.values())
+        case _:
+            return True
+
+
+def positions_with_gaps(samples, timestamps, step):
+    """Like `positions`, for samples with NaN: the indexes of the minimum and of
+    the maximum of each bucket, and of the first and the last valid sample. For a
+    gap that is wider than a bucket (at most a pixel), also the indexes of its first
+    and last NaN and of the samples on both sides."""
     starts = np.arange(0, samples.size, step)
-    starts = starts[np.isnan(samples[starts])]
-    if not starts.size:
-        return samples
 
-    valid = np.flatnonzero(~np.isnan(samples))
-    idx = np.searchsorted(valid, starts)
-    starts = starts[idx < valid.size]
-    replacements = valid[idx[idx < valid.size]]
-    in_bucket = replacements < starts + step
+    # the last bucket is filled up with NaN
+    buckets = np.full((starts.size, step), np.nan)
+    buckets.ravel()[: samples.size] = samples
+    nans = np.isnan(buckets)
 
-    samples = samples.copy()
-    samples[starts[in_bucket]] = samples[replacements[in_bucket]]
+    buckets[nans] = np.inf
+    minima = starts + buckets.argmin(axis=1)
+    buckets[nans] = -np.inf
+    maxima = starts + buckets.argmax(axis=1)
 
-    return samples
+    # the first NaN of each gap and the first valid sample behind it
+    edges = np.flatnonzero(np.diff(nans.ravel()[: samples.size], prepend=True, append=True))
+    first, behind = edges[1:-1:2], edges[2::2]
+    wide = timestamps[behind] - timestamps[first - 1] > (timestamps[-1] - timestamps[0]) / starts.size
+    first, behind = first[wide], behind[wide]
+
+    ends = edges[:1], edges[-1:] - 1
+
+    return np.unique(np.concatenate((minima, maxima, *ends, first - 1, first, behind - 1, behind)))
 
 
 class PlotSignal(Signal):
@@ -403,13 +435,14 @@ class PlotSignal(Signal):
 
         If the conversion also scales some of the samples, then the physical
         samples are the scaled values, with NaN for the samples that are
-        converted to text. Otherwise the raw samples are plotted.
+        converted to text. Otherwise the raw samples are plotted, and also if no
+        scaled value is finite, because then there is no range for the Y axis.
         """
         self.text_conversion = self.conversion
         self.phys_samples = self.raw_samples = self.samples
         self._has_text_gaps = False
 
-        if self.samples.dtype.kind not in "uif":
+        if self.samples.dtype.kind not in "uif" or not (force_gaps or scales_values(self.conversion)):
             return
 
         samples = self.conversion.convert(self.samples)
@@ -419,25 +452,9 @@ class PlotSignal(Signal):
                 self.phys_samples = np.full(len(self.samples), np.nan)
                 self._has_text_gaps = True
 
-        elif force_gaps or self._conversion_scales(self.samples, samples):
+        elif force_gaps or np.any(np.isfinite(samples)):
             self.phys_samples = samples
             self._has_text_gaps = True
-
-    def _conversion_scales(self, raw, phys):
-        """Check if the numeric values of the conversion differ from the raw
-        values. The powers of two cover signals like a constant 0, for which the
-        samples alone do not show the scaling."""
-        dtype = raw.dtype
-        bits = 16 if dtype.kind == "f" else dtype.itemsize * 8 - (dtype.kind == "i")
-        probe = (2.0 ** np.arange(bits)).astype(dtype)
-
-        for raw_, phys_ in ((raw, phys), (probe, self.conversion.convert(probe))):
-            if phys_.dtype.kind == "f":
-                valid = ~np.isnan(phys_)
-                if not np.array_equal(phys_[valid], raw_[valid]):
-                    return True
-
-        return False
 
     @property
     def has_text_gaps(self):
@@ -447,9 +464,9 @@ class PlotSignal(Signal):
     @property
     def axis_text_conversion(self):
         """Conversion for the labels of the Y axis. It takes raw values, so it
-        can be used only if the raw samples are plotted."""
-        if self.text_conversion and not self.has_text_gaps and hasattr(self.text_conversion, "text_0"):
-            return self.text_conversion
+        cannot be used for the scaled samples of a channel with text gaps."""
+        if self.conversion and hasattr(self.conversion, "text_0") and not self.has_text_gaps:
+            return self.conversion
 
     @property
     def avg(self):
@@ -736,19 +753,25 @@ class PlotSignal(Signal):
                 stats["visible_gradient"] = ""
                 stats["visible_integral"] = ""
             else:
-                if size == 1:
+                samples, timestamps = sig.samples, sig.timestamps
+                if sig.has_text_gaps and sig.mode == "phys":
+                    valid = np.isfinite(sig.phys_samples)
+                    samples, timestamps = sig.phys_samples[valid], timestamps[valid]
+
+                if not len(samples):
+                    stats["overall_gradient"] = "n.a."
+                    stats["overall_integral"] = "n.a."
+                elif len(samples) == 1:
                     stats["overall_gradient"] = 0
                     stats["overall_integral"] = 0
                 else:
                     stats["overall_gradient"] = value_as_str(
-                        (float(sig.samples[-1]) - float(sig.samples[0])) / (sig.timestamps[-1] - sig.timestamps[0]),
+                        (float(samples[-1]) - float(samples[0])) / (timestamps[-1] - timestamps[0]),
                         format,
                         None,
                         precision,
                     )
-                    stats["overall_integral"] = value_as_str(
-                        np.trapezoid(sig.samples, sig.timestamps), format, None, precision
-                    )
+                    stats["overall_integral"] = value_as_str(np.trapezoid(samples, timestamps), format, None, precision)
 
                 stats["overall_min"] = value_as_str(self.min, format, self.plot_samples.dtype, precision)
                 stats["overall_max"] = value_as_str(self.max, format, self.plot_samples.dtype, precision)
@@ -757,16 +780,18 @@ class PlotSignal(Signal):
                 stats["overall_std"] = value_as_str(sig.std, format, None, precision)
                 stats["overall_start"] = value_as_str(sig.timestamps[0], format, np.dtype("f8"), precision)
                 stats["overall_stop"] = value_as_str(sig.timestamps[-1], format, np.dtype("f8"), precision)
-                if self.plot_samples.dtype.kind in "ui":
+                if not len(samples):
+                    stats["overall_delta"] = "n.a."
+                elif self.plot_samples.dtype.kind in "ui":
                     stats["overall_delta"] = value_as_str(
-                        int(sig.samples[-1]) - int(sig.samples[0]),
+                        int(samples[-1]) - int(samples[0]),
                         format,
                         self.plot_samples.dtype,
                         precision,
                     )
                 else:
                     stats["overall_delta"] = value_as_str(
-                        sig.samples[-1] - sig.samples[0],
+                        samples[-1] - samples[0],
                         format,
                         self.plot_samples.dtype,
                         precision,
@@ -1190,7 +1215,14 @@ class PlotSignal(Signal):
                     else:
                         visible_duplication = 0
 
-                if visible_duplication > self.duplication:
+                if visible_duplication > self.duplication and self._mode == "phys" and self.has_text_gaps:
+                    samples = signal_samples[start_:stop_]
+                    timestamps = sig_timestamps[start_:stop_]
+                    pos = positions_with_gaps(samples, timestamps, visible_duplication)
+                    self.plot_samples = samples[pos]
+                    self.plot_timestamps = timestamps[pos]
+
+                elif visible_duplication > self.duplication:
                     samples = signal_samples[start_:stop_]
                     timestamps = sig_timestamps[start_:stop_]
                     count, rest = divmod(samples.size, visible_duplication)
@@ -1209,9 +1241,6 @@ class PlotSignal(Signal):
                     if samples.dtype.kind == "f" and samples.itemsize == 2:
                         samples = samples.astype("f8")
                         self._dtype = samples.dtype
-
-                    if self.has_text_gaps and samples.dtype.kind == "f":
-                        samples = fill_bucket_starts(samples, steps)
 
                     if samples.dtype != self._plot_samples.dtype:
                         self._plot_samples = np.empty(2 * self._buffer_size, dtype=samples.dtype)
@@ -1526,7 +1555,7 @@ class PlotSignal(Signal):
                 case _:
                     raw_value = int(raw_value)
 
-            if numeric and kind == "f" and np.isnan(value):
+            if numeric and self.has_text_gaps and np.isnan(value):
                 value = "n.a."
 
         return raw_value, raw_kind, value, kind, self.format
@@ -1583,6 +1612,10 @@ class PlotSignal(Signal):
     @y_range.setter
     def y_range(self, value):
         self.path = None
+        bottom, top = value
+        if bottom == top and not isinstance(bottom, str):
+            # all samples are equal, and a range without height can't be drawn
+            value = bottom - 0.5, top + 0.5
         self._y_range = value
 
 
@@ -5687,6 +5720,11 @@ class PlotGraphics(pg.PlotWidget):
                                 y = sig.plot_samples.astype("f8")
                                 x = sig.plot_timestamps
 
+                            if sig.has_text_gaps and step_mode != "right":
+                                # no line from the end of a gap to the next sample
+                                valid = ~np.isnan(sig.plot_samples)
+                                _connect = _connect & (np.repeat(valid, 2) if step_mode == "left" else valid)
+
                             curve.opts["connect"] = _connect
 
                             x, y = self.scale_curve_to_pixmap(x, y, y_range=sig.y_range, x_start=x_start)
@@ -6350,6 +6388,9 @@ class PlotGraphics(pg.PlotWidget):
             sig, _idx = self.signal_by_uuid(uuid)
             sig_y_bottom, sig_y_top = sig.y_range
             _raw_value, _raw_kind, y, *_ = sig.value_at_timestamp(timestamp, numeric=True, strict_timebase=False)
+            if sig.has_text_gaps and y == "n.a.":
+                # the cursor is on a text sample, so zoom around the center of the range
+                y = (sig_y_bottom + sig_y_top) / 2
 
         else:
             sig, _idx = self.signal_by_uuid(uuid)
@@ -6363,7 +6404,7 @@ class PlotGraphics(pg.PlotWidget):
                 if y.dtype.kind not in "uif":
                     y = sig.raw_samples[-1]
                 elif np.isnan(y):
-                    y = "n.a."
+                    y = (sig_y_bottom + sig_y_top) / 2
 
         return y, sig_y_bottom, sig_y_top
 
