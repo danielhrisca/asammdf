@@ -327,6 +327,78 @@ class TestMDF4(unittest.TestCase):
             bits = mdf.get("sig0", raw=True, ignore_invalidation_bits=True).invalidation_bits
         np.testing.assert_array_equal(np.flatnonzero(bits), [3, 16])
 
+    def test_fragmented_invalidation_bits(self) -> None:
+        timestamps = np.arange(64, dtype=np.float64)
+        early = timestamps == 1
+        late = timestamps == 60
+        for case, (first, second) in enumerate((({0}, {1}), ({0}, set()), (set(), {1}))):
+            path = Path(self.tempdir.name) / f"fragmented_{case}.mf4"
+            signals = [
+                Signal(
+                    timestamps,
+                    timestamps,
+                    name=f"sig{i}",
+                    invalidation_bits=(early & (i in first)) | (late & (i in second)),
+                )
+                for i in range(2)
+            ]
+            with MDF(version="4.10") as mdf:
+                mdf.append(signals, common_timebase=True)
+                mdf.save(path, overwrite=True)
+
+            expected_all = [(early & (i in first)) | (late & (i in second)) for i in range(2)]
+            operations = (
+                ("filter", lambda m: m.filter(["sig0", "sig1"]), 0),
+                ("cut", lambda m: m.cut(start=0.0, stop=63.0), 0),
+                ("cut_late", lambda m: m.cut(start=30.0, stop=63.0), 30),
+                ("stack", lambda m: MDF.stack([m], sync=False), 0),
+            )
+            for op_name, op, start_idx in operations:
+                with self.subTest(first=first, second=second, op=op_name):
+                    with MDF(path) as mdf:
+                        mdf.configure(read_fragment_size=256)
+                        with op(mdf) as out:
+                            for i in range(2):
+                                sig = out.get(f"sig{i}", raw=True, ignore_invalidation_bits=True)
+                                expected = expected_all[i][start_idx:]
+                                actual = (
+                                    np.zeros_like(expected) if sig.invalidation_bits is None else sig.invalidation_bits
+                                )
+                                np.testing.assert_array_equal(actual, expected, strict=True)
+
+    def test_concatenate_invalidation_flag_in_later_file(self) -> None:
+        timestamps = np.arange(10, dtype=np.float64)
+        invalid = timestamps == 3
+        for case, (first, second, reverse_second) in enumerate(
+            (({0}, {1}, False), (set(), {0}, False), ({0}, {1}, True))
+        ):
+            with self.subTest(first=first, second=second, reverse_second=reverse_second):
+                paths = []
+                for part, flagged in enumerate((first, second)):
+                    order = (1, 0) if (part == 1 and reverse_second) else (0, 1)
+                    signals = [
+                        Signal(
+                            timestamps,
+                            timestamps + 100 * part,
+                            name=f"sig{i}",
+                            invalidation_bits=invalid if i in flagged else None,
+                        )
+                        for i in order
+                    ]
+                    with MDF(version="4.10") as mdf:
+                        mdf.append(signals, common_timebase=True)
+                        paths.append(
+                            mdf.save(Path(self.tempdir.name) / f"concat_later_{case}_{part}.mf4", overwrite=True)
+                        )
+
+                with MDF.concatenate(paths) as mdf:
+                    for i in range(2):
+                        bits = mdf.get(f"sig{i}", raw=True, ignore_invalidation_bits=True).invalidation_bits
+                        expected = np.concatenate((invalid & (i in first), invalid & (i in second)))
+                        np.testing.assert_array_equal(
+                            np.zeros_like(expected) if bits is None else bits, expected, strict=True
+                        )
+
     def test_measurement(self) -> None:
         self.assertTrue(MDF4)
 
