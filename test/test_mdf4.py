@@ -7,6 +7,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import tracemalloc
 from typing import Any
@@ -36,6 +37,23 @@ class TestMDF4(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.tempdir = tempfile.TemporaryDirectory()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows temporary file")
+    def test_temporary_block_reads_after_writes(self) -> None:
+        with MDF(version="4.10") as mdf:
+            stream = mdf._mdf._tempfile
+            stream.seek(0)
+            stream.write(b"abcdef" * 12000)
+            self.assertEqual(stream.read_at(0, 3), b"abc")
+            self.assertEqual(stream.read_at(65535, 3), b"def")
+            self.assertEqual(stream.read_at(1, 2), b"bc")
+            self.assertEqual(stream.read_at(4, 2), b"ef")
+            self.assertEqual(stream.read_at(65539, 3), b"bcd")
+            stream.seek(3)
+            stream.write(b"XYZ")
+            self.assertEqual(stream.read_at(2, 4), b"cXYZ")
+            stream.truncate(4)
+            self.assertEqual(stream.read_at(2, 4), b"cX")
 
     def test_save_without_adding_file_history(self) -> None:
         directory = Path(self.tempdir.name)
