@@ -286,7 +286,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
                     if self.uses_ld:
                         seek(self.last_block.invalidation_block.address + self.last_block.invalidation_block.block_limit)
                         write(invalidation_bytes)
-                        self.last_block.block_limit += invalidation_size
+                        self.last_block.invalidation_block.block_limit += invalidation_size
                         invalidation_size = 0
 
             self.channel_group.cycles_nr += added_cycles
