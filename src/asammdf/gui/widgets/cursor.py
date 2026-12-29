@@ -1,3 +1,4 @@
+import numpy as np
 import pyqtgraph as pg
 from PySide6 import QtCore, QtGui
 
@@ -349,7 +350,7 @@ class Cursor(pg.InfiniteLine):
                 if signal.enable:
                     index = plot.get_timestamp_index(position, signal.timestamps)
                     _raw_value, _raw_kind, y_value, _kind, _fmt = signal.value_at_index(index)
-                    if y_value != "n.a.":
+                    if y_value != "n.a." and not (_kind == "f" and np.isnan(y_value)):
                         x, y = plot.scale_curve_to_pixmap(
                             position,
                             y_value,

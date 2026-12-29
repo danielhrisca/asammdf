@@ -152,11 +152,7 @@ class ScaleDialog(Ui_ScaleDialog, QtWidgets.QDialog):
 
         y = (ys - y) / y_scale
 
-        polygon = fn.create_qpolygonf(len(x))
-        ndarray = fn.ndarray_from_qpolygonf(polygon)
-
-        ndarray[:, 0] = x
-        ndarray[:, 1] = y
+        path = fn.arrayToQPath(x, y, connect="finite")
 
         painter = QtGui.QPainter(canvas)
         pen = QtGui.QPen(QtCore.Qt.GlobalColor.white)
@@ -189,7 +185,7 @@ class ScaleDialog(Ui_ScaleDialog, QtWidgets.QDialog):
         pen = QtGui.QPen(BLUE)
         pen.setWidth(2)
         painter.setPen(pen)
-        painter.drawPolyline(polygon)
+        painter.drawPath(path)
 
         pen = QtGui.QPen("#18e223")
         pen.setWidth(2)
