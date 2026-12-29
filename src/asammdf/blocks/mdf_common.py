@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Iterator
 from functools import wraps
 import logging
 from pathlib import Path
+import sys
 import typing
 from typing import Any, Concatenate, Generic, Required
 
@@ -21,6 +22,7 @@ from .utils import (
     ChannelsStore,
     DataBlockInfo,
     MdfException,
+    NamedTemporaryFile,
     SignalDataBlockInfo,
 )
 
@@ -252,8 +254,11 @@ class DiskCache:
         if key in self.blocks:
             return self.blocks[key]
 
-        stream.seek(info.address)
-        new_data = stream.read(info.compressed_size)
+        if sys.platform == "win32" and isinstance(stream, NamedTemporaryFile):
+            new_data = stream.read_at(info.address, info.compressed_size)
+        else:
+            stream.seek(info.address)
+            new_data = stream.read(info.compressed_size)
 
         if info.block_type:
             new_data = decompress(new_data, info.block_type, info.original_size)

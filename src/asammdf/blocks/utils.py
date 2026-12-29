@@ -2103,6 +2103,9 @@ if sys.platform == "win32":
             self.mode = "w+b"
             self.file = os.open(self.name, os.O_CREAT | os.O_RDWR | os.O_BINARY | os.O_RANDOM)
             self._closed = False
+            self._last_address = 0
+            self._read_start = 0
+            self._read_buffer = b""
 
         def close(self):
             os.close(self.file)
@@ -2144,6 +2147,25 @@ if sys.platform == "win32":
 
             return os.read(self.file, size)
 
+        def read_at(self, address: int, size: int) -> bytes:
+            """Read a block by address. The file position afterwards is unspecified.
+
+            When blocks are read in order and lie close together, more data is read at once.
+            """
+            distance = address - self._last_address
+            self._last_address = address
+
+            offset = address - self._read_start
+            if offset >= 0 and offset + size <= len(self._read_buffer):
+                return self._read_buffer[offset : offset + size]
+
+            self.seek(address)
+            if size <= 4096 and 0 < distance <= 4096:
+                self._read_buffer = self.read(65536)
+                self._read_start = address
+                return self._read_buffer[:size]
+            return self.read(size)
+
         def read1(self):
             return os.read(self.file, 1)
 
@@ -2173,17 +2195,19 @@ if sys.platform == "win32":
 
         def truncate(self, length=None):
             if length is not None:
+                self._read_buffer = b""
                 return os.ftruncate(self.file, length)
 
         def writeable(self):
             return True
 
         def write(self, buffer):
+            self._read_buffer = b""
             return os.write(self.file, buffer)
 
         def writelines(self, lines):
             for line in lines:
-                return os.write(self.file, line)
+                return self.write(line)
 
 
 def validate_blocks(blocks: list[DataBlockInfo], record_size: int, file_limit: int | None) -> bool:
