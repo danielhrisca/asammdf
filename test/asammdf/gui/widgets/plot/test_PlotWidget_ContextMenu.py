@@ -8,6 +8,7 @@ from unittest.mock import ANY
 
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
+from asammdf.blocks.conversion_utils import from_dict
 from test.asammdf.gui.test_base import safe_setup
 from test.asammdf.gui.widgets.test_BasePlotWidget import TestPlotWidget
 
@@ -616,6 +617,34 @@ class TestContextMenu(TestPlotWidget):
             self.assertEqual(QtCore.QEvent.Type.KeyPress, event.type())
             self.assertEqual(QtCore.Qt.Key.Key_G, event.key())
             self.assertEqual(QtCore.Qt.KeyboardModifier.ControlModifier, event.modifiers())
+
+    def test_Action_SetChannelConversion_Statistics(self):
+        """
+        Test Scope:
+            Ensure that the statistics of the whole channel are updated when the conversion is changed.
+        Events:
+            - Show the statistics
+            - Select 1 channel
+            - Open Context Menu
+            - Trigger 'Set channel conversion' action
+                - Simulate that a conversion that returns 2 for every sample is applied in the dialog
+        Evaluate:
+            - Ensure that the statistics are those of the newly converted samples.
+        """
+        QtTest.QTest.keyClick(self.plot, QtCore.Qt.Key.Key_M)
+        channel_selection = self.plot.channel_selection
+        channel_selection.setCurrentItem(self.plot_channel_a)
+        self.assertEqual(self.plot.info._name, self.plot_channel_a.name)
+        position = channel_selection.visualItemRect(self.plot_channel_a).topLeft() + QtCore.QPoint(5, 5)
+
+        with mock.patch("asammdf.gui.widgets.tree.ConversionEditor") as mo_ConversionEditor:
+            mo_ConversionEditor.return_value.pressed_button = "apply"
+            mo_ConversionEditor.return_value.conversion.return_value = from_dict({"a": 0.0, "b": 2.0})
+            self.context_menu(action_text="Set channel conversion", position=position)
+
+        for name, value in {"min": 2, "max": 2, "average": 2, "rms": 2, "std": 0}.items():
+            with self.subTest(name):
+                self.assertEqual(value, float(getattr(self.plot.info, f"overall_{name}").text()))
 
     def test_Action_AddToCommonYAxis(self):
         """

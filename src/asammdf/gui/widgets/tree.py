@@ -2525,8 +2525,6 @@ class ChannelsTreeItem(QtWidgets.QTreeWidgetItem):
 
             self.signal.text_conversion = None
 
-            self.signal._min = self.signal._max = None
-
             if self.signal.conversion:
                 samples = self.signal.conversion.convert(self.signal.samples, as_bytes=True)
                 if samples.dtype.kind not in "SUV":
@@ -2546,6 +2544,8 @@ class ChannelsTreeItem(QtWidgets.QTreeWidgetItem):
                 self.unit = conversion.unit
             else:
                 self.signal.phys_samples = self.signal.raw_samples = self.signal.samples
+
+            self.signal._compute_basic_stats()
 
             self.set_value(update=True)
 
