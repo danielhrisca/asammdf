@@ -42,7 +42,7 @@ def plot(signals: Signal | list[Signal], title: str = "", validate: bool = True)
                 signals = [signals.validate()]
 
         for signal in signals:
-            all_ok, idx = plausible_timestamps(signal.timestamps, -1e6, 1e9)
+            all_ok, idx = plausible_timestamps(signal.timestamps, -1e6, 1e15)
             if not all_ok:
                 signal.samples = signal.samples[idx]
                 signal.timestamps = signal.timestamps[idx]
