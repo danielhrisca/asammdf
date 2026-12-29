@@ -379,7 +379,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
 
             self._record_size = size
 
-            self._block_size = (256 * 1024) // size * size
+            self._block_size = (128 * 1024) // size * size
 
         return self._record_size
 
