@@ -3995,12 +3995,49 @@ class MDF4(MDF_Common[Group]):
                 for i in range(count):
                     data_ = samples_view[i * block_size : (i + 1) * block_size]
                     raw_size = len(data_)
-                    data_ = lz_compress(data_, store_size=True)
+                    compressed_data = lz_compress(data_, store_size=True)
+                    
+                    size = len(compressed_data)
 
-                    size = len(data_)
                     data_address = tell()
+
+                    if size < raw_size:
+
+                        data_ = compressed_data
+
+                        gp.data_blocks.append(
+                            DataBlockInfo(
+                                address=data_address,
+                                block_type=v4c.DZ_BLOCK_LZ,
+                                original_size=raw_size,
+                                compressed_size=size,
+                                param=0,
+                                location=v4c.LOCATION_TEMPORARY_FILE,
+                            )
+                        )
+
+                    else:
+                        gp.data_blocks.append(
+                            DataBlockInfo(
+                                address=data_address,
+                                block_type=v4c.DT_BLOCK,
+                                original_size=raw_size,
+                                compressed_size=raw_size,
+                                param=0,
+                                location=v4c.LOCATION_TEMPORARY_FILE,
+                            )
+                        )
+
                     write(data_)
 
+                gp.channel_group.cycles_nr += added_cycles
+
+            else:
+                raw_size = size
+                data = lz_compress(samples_bytes, store_size=True)
+                size = len(data)
+                data_address = tell()
+                if size < raw_size:
                     gp.data_blocks.append(
                         DataBlockInfo(
                             address=data_address,
@@ -4011,26 +4048,21 @@ class MDF4(MDF_Common[Group]):
                             location=v4c.LOCATION_TEMPORARY_FILE,
                         )
                     )
+                else:
+                    data = samples_bytes
 
-                gp.channel_group.cycles_nr += added_cycles
-
-            else:
-                raw_size = size
-                data = lz_compress(samples_bytes, store_size=True)
-                size = len(data)
-                data_address = tell()
-                stream.write(data)
-
-                gp.data_blocks.append(
-                    DataBlockInfo(
-                        address=data_address,
-                        block_type=v4c.DZ_BLOCK_LZ,
-                        original_size=raw_size,
-                        compressed_size=size,
-                        param=0,
-                        location=v4c.LOCATION_TEMPORARY_FILE,
+                    gp.data_blocks.append(
+                        DataBlockInfo(
+                            address=data_address,
+                            block_type=v4c.DT_BLOCK,
+                            original_size=raw_size,
+                            compressed_size=raw_size,
+                            param=0,
+                            location=v4c.LOCATION_TEMPORARY_FILE,
+                        )
                     )
-                )
+
+                stream.write(data)
 
                 gp.channel_group.cycles_nr += added_cycles
 
@@ -4039,17 +4071,29 @@ class MDF4(MDF_Common[Group]):
 
                     data = inval_bits_vals.tobytes()
                     raw_size = len(data)
-                    data = lz_compress(data, store_size=True)
+                    compressed_data = lz_compress(data, store_size=True)
                     size = len(data)
-                    write(data)
 
-                    gp.data_blocks[-1].invalidation_block = InvalidationBlockInfo(
-                        address=addr,
-                        block_type=v4c.DZ_BLOCK_LZ,
-                        original_size=raw_size,
-                        compressed_size=size,
-                        param=0,
-                    )
+                    if size < raw_size:
+                        data = compressed_data
+
+                        gp.data_blocks[-1].invalidation_block = InvalidationBlockInfo(
+                            address=addr,
+                            block_type=v4c.DZ_BLOCK_LZ,
+                            original_size=raw_size,
+                            compressed_size=size,
+                            param=0,
+                        )
+                    else:
+                        gp.data_blocks[-1].invalidation_block = InvalidationBlockInfo(
+                            address=addr,
+                            block_type=v4c.DT_BLOCK,
+                            original_size=raw_size,
+                            compressed_size=raw_size,
+                            param=0,
+                        )
+
+                    write(data)
 
     def attach(
         self,
@@ -6569,7 +6613,7 @@ class MDF4(MDF_Common[Group]):
                     parts.append(new_data)
                     size += len(new_data)
 
-                if size >= 1 << 20 or i == len(blocks):
+                if size >= 1 << 22 or i == len(blocks):
                     data = b"".join(parts)
                     # invalid samples can hold any offset, use only offsets with a complete length field
                     count = int(np.searchsorted(offsets, np.uint64(max(position + len(data) - 3, 0))))

@@ -242,9 +242,13 @@ class DiskCache:
         self.max_size = max_size
         self.blocks = {}
 
+        self.current_position = -1
+
     def clear(self):
         self.size = 0
         self.blocks.clear()
+
+        self.current_position = -1
 
     def get(self, stream, info):
         # the same address can be used in the file and in the temporary file
@@ -252,8 +256,11 @@ class DiskCache:
         if key in self.blocks:
             return self.blocks[key]
 
-        stream.seek(info.address)
+        if self.current_position != info.address:
+            stream.seek(info.address)
         new_data = stream.read(info.compressed_size)
+
+        self.current_position = info.address + info.compressed_size
 
         if info.block_type:
             new_data = decompress(new_data, info.block_type, info.original_size)
