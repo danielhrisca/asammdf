@@ -2340,7 +2340,7 @@ class MDF4(MDF_Common[Group]):
             self.virtual_groups_map[dg_cntr] = remote_master_index
             virtual_group.groups.append(dg_cntr)
 
-        gp = Group(DataGroup(), index=dg_cntr)
+        gp = Group(DataGroup(), index=dg_cntr, tempfile=self._tempfile)
         gp.sorted = True
         gp.uses_ld = self._use_ld_blocks
         gp.data_location = v4c.LOCATION_TEMPORARY_FILE
@@ -2508,12 +2508,12 @@ class MDF4(MDF_Common[Group]):
 
             gp.channel_group.invalidation_bytes_nr = invalidation_bytes_nr
 
-            bytes_array = np.fliplr(
+            inval_bits_vals = np.fliplr(
                 np.packbits(array(invalidation_bits_list).T).reshape((cycles_nr, invalidation_bytes_nr))
             ).ravel()
 
             if not self._use_ld_blocks:
-                fields.append((bytes_array, invalidation_bytes_nr))
+                fields.append((inval_bits_vals, invalidation_bytes_nr))
 
             for ch in gp.channels.all():
                 if ch.flags & v4c.FLAG_CN_INVALIDATION_PRESENT:
@@ -2522,10 +2522,9 @@ class MDF4(MDF_Common[Group]):
                     else:
                         ch.pos_invalidation_bit = _pos_map[pos_invalidation_bit]
         else:
-            bytes_array = None
+            inval_bits_vals = np.array([])
             invalidation_bytes_nr = 0
 
-        gp.channel_group.cycles_nr = cycles_nr
         gp.channel_group.samples_byte_nr = offset
 
         if remote_master_index is None:
@@ -2535,82 +2534,9 @@ class MDF4(MDF_Common[Group]):
                 record_size += cg.samples_byte_nr + cg.invalidation_bytes_nr
             virtual_group.record_size = record_size
 
-        data_block = data_block_from_arrays(fields, cycles_nr, THREAD_COUNT)
-        size = len(data_block)
-        data_block_view = memoryview(data_block)
+        samples_bytes = data_block_from_arrays(fields, cycles_nr, THREAD_COUNT)
 
-        del fields
-
-        tell = self._tempfile.tell
-        seek = self._tempfile.seek
-        write = self._tempfile.write
-
-        record_size = gp.record_size()
-
-        if size:
-            seek(0, 2)
-            if not gp.uses_ld:
-
-                block_size = 32 * 1024 * 1024 // record_size * record_size
-
-                count = ceil(size / block_size)
-
-                for i in range(count):
-                    data_ = data_block_view[i * block_size : (i + 1) * block_size]
-                    raw_size = len(data_)
-                    data_ = lz_compress(data_, store_size=True)
-
-                    size = len(data_)
-                    data_address = tell()
-                    write(data_)
-
-                    gp.data_blocks.append(
-                        DataBlockInfo(
-                            address=data_address,
-                            block_type=v4c.DZ_BLOCK_LZ,
-                            original_size=raw_size,
-                            compressed_size=size,
-                            param=0,
-                            location=v4c.LOCATION_TEMPORARY_FILE,
-                        )
-                    )
-
-            else:
-                gp.uses_ld = True
-                data_address = tell()
-
-                raw_size = len(data_block_view)
-                data = lz_compress(data_block_view, store_size=True)
-
-                size = len(data)
-                write(data)
-
-                gp.data_blocks.append(
-                    DataBlockInfo(
-                        address=data_address,
-                        block_type=v4c.DZ_BLOCK_LZ,
-                        original_size=raw_size,
-                        compressed_size=size,
-                        param=0,
-                        location=v4c.LOCATION_TEMPORARY_FILE,
-                    )
-                )
-
-                if bytes_array is not None:
-                    addr = tell()
-                    data = bytes_array.tobytes()
-                    raw_size = len(data)
-                    data = lz_compress(data, store_size=True)
-                    size = len(data)
-                    write(data)
-
-                    gp.data_blocks[-1].invalidation_block = InvalidationBlockInfo(
-                        address=addr,
-                        block_type=v4c.DZ_BLOCK_LZ,
-                        original_size=raw_size,
-                        compressed_size=size,
-                        param=None,
-                    )
+        gp.add_records(samples_bytes, inval_bits_vals.tobytes())
 
         for channel in list(gp.channels):
             if channel.composition:
@@ -3967,133 +3893,17 @@ class MDF4(MDF_Common[Group]):
             if not self._use_ld_blocks:
                 fields.append((inval_bits_vals, invalidation_bytes_nr))
 
+        else:
+            inval_bits_vals = np.array([])
+
         samples_bytes: bytes | bytearray
         if added_cycles == 1 and all(field.nbytes == field_size for field, field_size in fields):
             # starting even one copy thread takes much longer than joining the bytes of a single record
             samples_bytes = b"".join([field.tobytes() for field, _ in fields])
         else:
             samples_bytes = data_block_from_arrays(fields, added_cycles, THREAD_COUNT)
-        size = len(samples_bytes)
-        samples_view = memoryview(samples_bytes)
 
-        del fields
-
-        seek(0, 2)
-
-        if size % record_size:
-            raise MdfException(
-                f"extend new data size mismatch: group {index=} has {record_size=}, but new data has {size=}"
-            )
-
-        if size:
-            if not gp.uses_ld:
-                
-                block_size = 32 * 1024 * 1024 // record_size * record_size
-
-                count = ceil(size / block_size)
-
-                for i in range(count):
-                    data_ = samples_view[i * block_size : (i + 1) * block_size]
-                    raw_size = len(data_)
-                    compressed_data = lz_compress(data_, store_size=True)
-                    
-                    size = len(compressed_data)
-
-                    data_address = tell()
-
-                    if size < raw_size:
-
-                        data_ = compressed_data
-
-                        gp.data_blocks.append(
-                            DataBlockInfo(
-                                address=data_address,
-                                block_type=v4c.DZ_BLOCK_LZ,
-                                original_size=raw_size,
-                                compressed_size=size,
-                                param=0,
-                                location=v4c.LOCATION_TEMPORARY_FILE,
-                            )
-                        )
-
-                    else:
-                        gp.data_blocks.append(
-                            DataBlockInfo(
-                                address=data_address,
-                                block_type=v4c.DT_BLOCK,
-                                original_size=raw_size,
-                                compressed_size=raw_size,
-                                param=0,
-                                location=v4c.LOCATION_TEMPORARY_FILE,
-                            )
-                        )
-
-                    write(data_)
-
-                gp.channel_group.cycles_nr += added_cycles
-
-            else:
-                raw_size = size
-                data = lz_compress(samples_bytes, store_size=True)
-                size = len(data)
-                data_address = tell()
-                if size < raw_size:
-                    gp.data_blocks.append(
-                        DataBlockInfo(
-                            address=data_address,
-                            block_type=v4c.DZ_BLOCK_LZ,
-                            original_size=raw_size,
-                            compressed_size=size,
-                            param=0,
-                            location=v4c.LOCATION_TEMPORARY_FILE,
-                        )
-                    )
-                else:
-                    data = samples_bytes
-
-                    gp.data_blocks.append(
-                        DataBlockInfo(
-                            address=data_address,
-                            block_type=v4c.DT_BLOCK,
-                            original_size=raw_size,
-                            compressed_size=raw_size,
-                            param=0,
-                            location=v4c.LOCATION_TEMPORARY_FILE,
-                        )
-                    )
-
-                stream.write(data)
-
-                gp.channel_group.cycles_nr += added_cycles
-
-                if invalidation_bytes_nr:
-                    addr = tell()
-
-                    data = inval_bits_vals.tobytes()
-                    raw_size = len(data)
-                    compressed_data = lz_compress(data, store_size=True)
-                    size = len(data)
-
-                    if size < raw_size:
-                        data = compressed_data
-
-                        gp.data_blocks[-1].invalidation_block = InvalidationBlockInfo(
-                            address=addr,
-                            block_type=v4c.DZ_BLOCK_LZ,
-                            original_size=raw_size,
-                            compressed_size=size,
-                            param=0,
-                        )
-                    else:
-                        gp.data_blocks[-1].invalidation_block = InvalidationBlockInfo(
-                            address=addr,
-                            block_type=v4c.DT_BLOCK,
-                            original_size=raw_size,
-                            compressed_size=raw_size,
-                            param=0,
-                        )
-
-                    write(data)
+        gp.add_records(samples_bytes, inval_bits_vals.tobytes())
 
     def attach(
         self,

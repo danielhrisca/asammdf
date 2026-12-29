@@ -3,6 +3,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from functools import wraps
 import logging
+from math import ceil
 from pathlib import Path
 import typing
 from typing import Any, Concatenate, Generic, Required
@@ -13,13 +14,15 @@ from typing_extensions import TypedDict, TypeVar
 
 from . import v2_v3_blocks as v3b
 from . import v4_blocks as v4b
-from .compression_utils import decompress
+from . import v4_constants as v4c
+from .compression_utils import decompress, lz_compress
 from .options import GLOBAL_OPTIONS
 from .types import DbcFileType, StrPath
 from .utils import (
     ChannelsDB,
     ChannelsStore,
     DataBlockInfo,
+    InvalidationBlockInfo,
     MdfException,
     SignalDataBlockInfo,
 )
@@ -57,10 +60,12 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         "_channel_dependencies",
         "_data_blocks",
         "_version",
+        "_block_size",
         "channel_group",
         "channels",
         "data_group",
         "data_location",
+        "last_block",
         "index",
         "read_split_count",
         "record",
@@ -71,12 +76,15 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         "single_channel_dtype",
         "sorted",
         "string_dtypes",
+        "tempfile",
         "trigger",
         "uses_ld",
         "uuid",
     )
 
-    def __init__(self, data_group: _DG, index: int = 0, version=4) -> None:
+    RAW_BLOCK_SIZE = 8 * 1024 * 1024
+
+    def __init__(self, data_group: _DG, index: int = 0, version=4, tempfile=None) -> None:
         self.data_group: _DG = data_group
         self.channel_group: _CG
         self.channels: ChannelsStore = ChannelsStore(index)
@@ -97,6 +105,8 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         self.index = index
         self._version = version
         self._record_size = -1
+        self.tempfile = tempfile
+        self.last_block = None
 
     def adjust_cycles(self, cycles):
         channel_group = self.channel_group
@@ -147,6 +157,139 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
 
                 if delta <= 0:
                     break
+
+
+    def add_records(self, samples_bytes : bytes | bytearray, invalidation_bytes: bytes | bytearray = b''):
+        if self.tempfile is None:
+            raise Exception('cannot add records to existing file')
+        
+        size = len(samples_bytes)
+        invalidation_size = len(invalidation_bytes)
+        invalidation_bytes_nr = self.channel_group.invalidation_bytes_nr
+
+        record_size = self.record_size()
+        added_cycles, remainder = divmod(size, record_size)
+        if remainder:
+            raise MdfException(
+                f"extend new data size mismatch: group {index=} has {record_size=}, but new data has {size=}"
+            )
+        if self.uses_ld:
+            if added_cycles * invalidation_bytes_nr != invalidation_size:
+                raise MdfException(
+                    f"extend new invalidation data size mismatch: group index={self.index} has {invalidation_bytes_nr=}, but new invalidataion data has {invalidation_size=}"
+                )
+
+        if size:
+            seek = self.tempfile.seek
+            write = self.tempfile.write
+            tell = self.tempfile.tell
+            read = self.tempfile.read
+
+            if not self.data_blocks:
+                seek(0, 2)
+                address = tell()
+                write(bytes(self._block_size))
+                self.data_blocks.append(
+                    DataBlockInfo(
+                        address=address,
+                        block_type=v4c.DT_BLOCK,
+                        original_size=self._block_size,
+                        compressed_size=self._block_size,
+                        param=self._record_size,
+                        location=v4c.LOCATION_TEMPORARY_FILE,
+                        block_limit=0,
+                    )
+                )
+
+                self.last_block = self.data_blocks[-1]
+
+                if self.uses_ld:
+                    address = tell()
+                    size = self._block_size // self._record_size * self.channel_group.invalidation_bytes_nr
+                    write(bytes(size))
+                    self.last_block.invalidation_block = InvalidationBlockInfo(
+                        address=address,
+                        block_type=v4c.DT_BLOCK,
+                        original_size=size,
+                        compressed_size=size,
+                        param=0,
+                        location=v4c.LOCATION_TEMPORARY_FILE,
+                        block_limit=0,
+                    )
+
+            while size:
+                available = self._block_size - self.last_block.block_limit
+
+                if size >= available:
+                    pos = len(self.data_blocks) - 1
+                    seek(self.last_block.address)
+                    data = lz_compress(
+                        read(self.last_block.block_limit) + samples_bytes[:available],
+                        store_size=True
+                    )
+
+                    seek(0, 2)
+                    data_address = tell()
+                    write(data)
+
+                    new_data_block = DataBlockInfo(
+                        address=data_address,
+                        block_type=v4c.DZ_BLOCK_LZ,
+                        original_size=self._block_size,
+                        compressed_size=len(data),
+                        param=self._record_size,
+                        location=v4c.LOCATION_TEMPORARY_FILE,
+                    )
+
+                    self.data_blocks.insert(pos, new_data_block)
+
+                    self.last_block.block_limit = 0
+
+                    samples_bytes = samples_bytes[available:]
+                    size -= available
+
+                    if self.uses_ld:
+                        invalidation_block = self.last_block.invalidation_block
+                        seek(invalidation_block.address)
+                        available = invalidation_block.original_size - invalidation_block.block_limit
+                        data = lz_compress(
+                            read(invalidation_block.block_limit) + invalidation_bytes[:available],
+                            store_size=True
+                        )
+    
+                        seek(0, 2)
+                        data_address = tell()
+                        write(data)
+    
+                        new_inval_block = InvalidationBlockInfo(
+                            address=data_address,
+                            block_type=v4c.DZ_BLOCK_LZ,
+                            original_size=invalidation_block.original_size,
+                            compressed_size=len(data),
+                            param=0,
+                            location=v4c.LOCATION_TEMPORARY_FILE,
+                        )
+
+                        new_data_block.invalidation_block = new_inval_block
+    
+                        invalidation_block.block_limit = 0
+    
+                        invalidation_bytes = invalidation_bytes[available:]
+                        invalidation_size -= available
+
+                else:
+                    seek(self.last_block.address + self.last_block.block_limit)
+                    write(samples_bytes)
+                    self.last_block.block_limit += size
+                    size = 0
+
+                    if self.uses_ld:
+                        seek(self.last_block.invalidation_block.address + self.last_block.invalidation_block.block_limit)
+                        write(invalidation_bytes)
+                        self.last_block.block_limit += invalidation_size
+                        invalidation_size = 0
+
+            self.channel_group.cycles_nr += added_cycles
 
     def cycles(self):
 
@@ -219,6 +362,8 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
                 size += self.channel_group.invalidation_bytes_nr
 
             self._record_size = size
+
+            self._block_size = self.RAW_BLOCK_SIZE // size * size
 
         return self._record_size
 
