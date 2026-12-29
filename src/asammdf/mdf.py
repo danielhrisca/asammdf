@@ -5177,6 +5177,9 @@ class MDF:
                 else:
                     cycles = record_count
 
+            # the offset can be past the end of a group that has fewer records than the others
+            cycles = max(cycles, 0)
+
             signals: list[Signal] = []
 
             current_pos = 0

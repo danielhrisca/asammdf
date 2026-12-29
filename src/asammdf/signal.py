@@ -1130,10 +1130,10 @@ class Signal:  # noqa: PLW1641
         return self.__apply_func(other, "__floordiv__")
 
     def __ifloordiv__(self, other: Union["Signal", NDArray[Any], float] | None) -> "Signal":
-        return self.__truediv__(other)
+        return self.__floordiv__(other)
 
     def __rfloordiv__(self, other: Union["Signal", NDArray[Any], float] | None) -> "Signal":
-        return 1 / self.__apply_func(other, "__rfloordiv__")
+        return self.__apply_func(other, "__rfloordiv__")
 
     def __mod__(self, other: Union["Signal", NDArray[Any], float] | None) -> "Signal":
         return self.__apply_func(other, "__mod__")
@@ -1211,14 +1211,12 @@ class Signal:  # noqa: PLW1641
     def __getitem__(self, val: int | slice | str) -> Union[NDArray[Any], "Signal"]:
         if isinstance(val, str):
             return self.samples[val]
-        elif isinstance(val, int):
-            return Signal(
-                self.samples[val : val + 1],
-                self.timestamps[val : val + 1],
-                invalidation_bits=self.invalidation_bits[val : val + 1] if self.invalidation_bits is not None else None,
-                **self.invariable_attributes(),
-            )
         else:
+            if isinstance(val, (int, np.integer)):
+                # keep one sample arrays; the slice that selects the last sample has no stop
+                index = int(val)
+                val = slice(index, index + 1 or None)
+
             return Signal(
                 self.samples[val],
                 self.timestamps[val],

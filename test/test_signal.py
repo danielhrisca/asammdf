@@ -45,6 +45,22 @@ class TestSignal(unittest.TestCase):
         with self.assertRaises(MdfException):
             Signal(np.array([]), np.array([]))
 
+    def test_getitem_integer_index(self) -> None:
+        signal = Signal(
+            np.arange(1000, 1300),
+            np.arange(300.0),
+            name="x",
+            invalidation_bits=np.arange(300) % 2 == 0,
+        )
+
+        for index, position in ((-1, 299), (-300, 0), (2, 2), (np.int64(-1), 299), (np.uint8(255), 255)):
+            item = signal[index]
+            self.assertEqual(item.samples.tolist(), [1000 + position])
+            self.assertEqual(item.timestamps.tolist(), [position])
+            self.assertEqual(item.invalidation_bits.tolist(), [position % 2 == 0])
+
+        self.assertEqual(len(signal[300]), 0)
+
     def test_cut_int(self) -> None:
         s = Signal(np.arange(5), np.arange(5, dtype="<f8"), name="S")
 
@@ -503,6 +519,22 @@ class TestSignal(unittest.TestCase):
         s /= 0.5
         res = s
         self.assertTrue(np.array_equal(res.samples, target))
+
+    def test_floordiv(self) -> None:
+        s = Signal(np.array([5, 7, 9], dtype="<i4"), np.arange(3, dtype="<f8"), name="S")
+
+        res = s // 2
+        self.assertTrue(np.array_equal(res.samples, np.array([2, 3, 4], dtype="<i4")))
+
+        s_inplace = s.copy()
+        s_inplace //= 2
+        self.assertTrue(np.array_equal(s_inplace.samples, np.array([2, 3, 4], dtype="<i4")))
+        self.assertEqual(s_inplace.samples.dtype, np.dtype("<i4"))
+
+        s2 = Signal(np.array([2, 3, 4], dtype="<i4"), np.arange(3, dtype="<f8"), name="S")
+        res = 10 // s2
+        self.assertTrue(np.array_equal(res.samples, np.array([5, 3, 2], dtype="<i4")))
+        self.assertEqual(res.samples.dtype, np.dtype("<i4"))
 
     def test_pow(self) -> None:
         s = Signal(np.arange(1, 5, dtype="<f4"), np.arange(1, 5, dtype="<f8"), name="S")
