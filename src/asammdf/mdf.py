@@ -3824,7 +3824,11 @@ class MDF:
                                         for _gp, _idxs in _inc.items()
                                         for _ch in _idxs
                                     ]
-                                    _flagged = {ch.name for ch in _chs if ch.flags & v4c.FLAG_CN_INVALIDATION_PRESENT}
+                                    _flagged = {
+                                        ch.name
+                                        for ch in _chs
+                                        if ch.flags & (v4c.FLAG_CN_INVALIDATION_PRESENT | v4c.FLAG_CN_ALL_INVALID)
+                                    }
                                     if _flagged:
                                         flagged_in_later.setdefault(
                                             tuple(sorted(ch.name for ch in _chs)), set()

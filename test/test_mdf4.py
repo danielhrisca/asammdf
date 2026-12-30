@@ -399,6 +399,28 @@ class TestMDF4(unittest.TestCase):
                             np.zeros_like(expected) if bits is None else bits, expected, strict=True
                         )
 
+    def test_concatenate_all_invalid_flag_in_later_file(self) -> None:
+        timestamps = np.arange(3, dtype=np.float64)
+        paths = []
+        for part in range(2):
+            with MDF(version="4.10") as mdf:
+                mdf.append([Signal(timestamps, timestamps, name=f"sig{i}") for i in range(2)], common_timebase=True)
+                paths.append(mdf.save(Path(self.tempdir.name) / f"all_invalid_{part}.mf4", overwrite=True))
+        with MDF(paths[1]) as mdf:
+            address = next(ch.address for ch in mdf.groups[0].channels if ch.name == "sig0")
+
+        # set cn_flags to bit 0 only and leave cn_inval_bit_pos unused
+        data = bytearray(paths[1].read_bytes())
+        links_nr = struct.unpack_from("<Q", data, address + 16)[0]
+        struct.pack_into("<2I", data, address + 24 + 8 * links_nr + 12, v4c.FLAG_CN_ALL_INVALID, 0xFFFFFFFF)
+        paths[1].write_bytes(data)
+
+        with MDF.concatenate(paths) as mdf:
+            bits = mdf.get("sig0", raw=True, ignore_invalidation_bits=True).invalidation_bits
+            np.testing.assert_array_equal(bits, [False] * 3 + [True] * 3)
+            bits = mdf.get("sig1", raw=True, ignore_invalidation_bits=True).invalidation_bits
+            self.assertFalse(bits is not None and bits.any())
+
     def test_measurement(self) -> None:
         self.assertTrue(MDF4)
 
