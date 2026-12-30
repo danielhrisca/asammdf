@@ -8,10 +8,12 @@ import urllib
 import urllib.request
 from zipfile import ZipFile
 
+from canmatrix.Signal import Signal as CanSignal
 import numpy as np
 
 from asammdf import MDF, Signal
 from asammdf.blocks import v4_constants as v4c
+from asammdf.blocks.bus_logging_utils import apply_conversion
 from asammdf.blocks.source_utils import Source
 from asammdf.blocks.utils import load_can_database
 
@@ -310,6 +312,47 @@ class TestBusFrameSelection(unittest.TestCase):
             with MDF(path) as mdf:
                 speed = mdf.get_can_signal("EngRqedSpeed", database=dbc)
                 self.assertTrue(np.array_equal(speed.samples, [1000.0] * 4))
+
+    def test_get_can_signal_scales_signals_with_value_table(self) -> None:
+        contents = (
+            'VERSION ""\n\nBO_ 291 Engine: 8 Vector__XXX\n'
+            ' SG_ Speed : 8|16@1+ (0.125,-10) [0|0] "rpm" Vector__XXX\n'
+            ' SG_ State : 8|8@1+ (1,0) [0|0] "" Vector__XXX\n\n'
+        )
+        table = 'VAL_ 291 Speed 65534 "Error" 65535 "SNA" ;\nVAL_ 291 State 0 "off" 64 "on" ;\n'
+        plain = load_can_database("engine.dbc", contents=contents)
+        described = load_can_database("engine.dbc", contents=contents + table)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with can_logging([0x123] * 3, [0] * 3, [1000.0, 0.0, 65535 * 0.125]) as mdf:
+                path = mdf.save(Path(tmp) / "engine.mf4")
+
+            with MDF(path) as mdf:
+                expected = mdf.get_can_signal("Speed", database=plain).samples
+                np.testing.assert_array_equal(expected, [990.0, -10.0, 65535 * 0.125 - 10])
+
+                speed = mdf.get_can_signal("Speed", database=described)
+                np.testing.assert_array_equal(speed.samples, expected, strict=True)
+                speed = mdf.get_can_signal("Speed", database=described, ignore_value2text_conversion=False)
+                np.testing.assert_array_equal(speed.samples, [990.0, -10.0, np.nan])
+                speed = mdf.get_can_signal("Speed", database=described, raw=True)
+                np.testing.assert_array_equal(speed.samples, [8000, 0, 65535])
+
+                # a signal without scaling keeps its integer type
+                state = mdf.get_can_signal("State", database=described)
+                np.testing.assert_array_equal(state.samples, np.array([64, 0, 255], dtype="u1"), strict=True)
+
+    def test_apply_conversion_uses_scale_ranges_without_texts(self) -> None:
+        signal = CanSignal(name="Pressure", size=8, values={255: "SNA"})
+        signal.scale_ranges = [
+            {"min": 0, "max": 100, "factor": 0.5, "offset": 1.0, "unit": "bar"},
+            {"min": 101, "max": 254, "factor": 2.0, "offset": 0.0, "unit": "bar"},
+        ]
+        raw = np.array([10, 100, 101, 200], dtype="u1")
+
+        for ignore in (True, False):
+            with self.subTest(ignore=ignore):
+                np.testing.assert_array_equal(apply_conversion(raw, signal, ignore), [6.0, 51.0, 202.0, 400.0])
 
     def test_embedded_j1939_database_ignores_standard_frames(self) -> None:
         dbc = J1939_DBC.encode()

@@ -9,7 +9,6 @@ from numpy.typing import NDArray
 from typing_extensions import TypedDict
 
 from . import v4_blocks as v4b
-from . import v4_constants as v4c
 from .conversion_utils import from_dict
 from .utils import as_non_byte_sized_signed_int, MdfException
 
@@ -50,11 +49,9 @@ def defined_j1939_bit_count(signal: Signal) -> int:
 
 
 def apply_conversion(vals: NDArray[Any], signal: Signal, ignore_value2text_conversion: bool) -> NDArray[Any]:
-    conv = get_conversion(signal)
-    if conv and not (ignore_value2text_conversion and conv.conversion_type in v4c.CONVERSIONS_WITH_TEXTS):
-        vals = conv.convert(vals)
-
-    return vals
+    # without the texts of the value table the samples still need the factor and the offset
+    converted: NDArray[Any] = get_conversion(signal, with_texts=not ignore_value2text_conversion).convert(vals)
+    return converted
 
 
 def extract_signal(
@@ -850,10 +847,12 @@ def extract_pdus(
     return extracted_signals
 
 
-def get_conversion(signal: Signal) -> v4b.ChannelConversion:
+def get_conversion(signal: Signal, with_texts: bool = True) -> v4b.ChannelConversion:
     conv: v4b.ChannelConversionKwargs = {}
 
     a, b = float(signal.factor), float(signal.offset)
+
+    texts = signal.values if with_texts else {}
 
     scale_ranges = getattr(signal, "scale_ranges", None)
     if scale_ranges:
@@ -862,15 +861,15 @@ def get_conversion(signal: Signal) -> v4b.ChannelConversion:
             conv[f"lower_{i}"] = scale_info["min"]  # type: ignore[literal-required]
             conv[f"text_{i}"] = from_dict({"a": scale_info["factor"], "b": scale_info["offset"]})  # type: ignore[literal-required]
 
-        for i, (val, text) in enumerate(signal.values.items(), len(scale_ranges)):
+        for i, (val, text) in enumerate(texts.items(), len(scale_ranges)):
             conv[f"upper_{i}"] = val  # type: ignore[literal-required]
             conv[f"lower_{i}"] = val  # type: ignore[literal-required]
             conv[f"text_{i}"] = text  # type: ignore[literal-required]
 
         conv["default_addr"] = from_dict({"a": a, "b": b})
 
-    elif signal.values:
-        for i, (val, text) in enumerate(signal.values.items()):
+    elif texts:
+        for i, (val, text) in enumerate(texts.items()):
             conv[f"upper_{i}"] = val  # type: ignore[literal-required]
             conv[f"lower_{i}"] = val  # type: ignore[literal-required]
             conv[f"text_{i}"] = text  # type: ignore[literal-required]
