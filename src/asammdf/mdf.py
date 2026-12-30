@@ -730,6 +730,70 @@ class MDF:
             if acq_source:
                 out_group.acq_source = acq_source.copy()
 
+    @staticmethod
+    def _reserve_invalidation_bits(
+        source: "MDF",
+        target: "MDF",
+        included_channels: dict[int, list[int]],
+        signals: list[Signal],
+        extra_flagged: set[str] | None = None,
+        reserved: dict[int, int] | None = None,
+    ) -> dict[int, int]:
+        """Reserve one output invalidation bit for every flagged channel in an MDF4 group."""
+        if (
+            not isinstance(source._mdf, mdf_v4.MDF4)
+            or not isinstance(target._mdf, mdf_v4.MDF4)
+            or source._mdf._ignore_invalidation_bits
+            or not signals
+        ):
+            return {}
+
+        if reserved is None:
+            flagged = extra_flagged or ()
+            channels = [
+                (gp_index, source._mdf.groups[gp_index].channels[ch_index])
+                for gp_index, ch_indexes in included_channels.items()
+                for ch_index in ch_indexes
+            ]
+            source_bits: dict[tuple[int, int], int] = {}
+            reserved = {}
+            for j, (gp_index, channel) in enumerate(channels):
+                if channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT:
+                    # channels sharing a source bit keep sharing one output bit
+                    reserved[j] = source_bits.setdefault((gp_index, channel.pos_invalidation_bit), j)
+                elif channel.name in flagged or signals[j].invalidation_bits is not None:
+                    reserved[j] = j
+
+        if reserved:
+            valid = np.zeros(len(signals[0]), dtype=bool)
+            for j, bit in reserved.items():
+                bits = signals[j].invalidation_bits
+                signals[j].invalidation_bits = InvalidationArray(valid if bits is None else np.asarray(bits), (0, bit))
+
+        return reserved
+
+    @staticmethod
+    def _align_invalidation_bits(
+        signals_samples: list[tuple[NDArray[Any], NDArray[np.bool] | None]],
+        reserved: dict[int, int],
+        cycles: int,
+    ) -> None:
+        """Pack one mask per reserved channel for extend, combining shared bits."""
+        if not reserved:
+            return
+        # extend packs one mask per reserved channel in their order and keeps the last
+        # one of a shared bit, so that one combines the masks of all channels on the bit
+        valid = np.zeros(cycles, dtype=bool)
+        masks: dict[int, NDArray[np.bool]] = {}
+        for j, (samples, inval) in enumerate(signals_samples[1:]):
+            if (pos := reserved.get(j)) is None:
+                inval = None
+            else:
+                mask = valid if inval is None else np.asarray(inval)
+                masks[pos] = mask if pos not in masks else masks[pos] | mask
+                inval = InvalidationArray(masks[pos], (0, pos))
+            signals_samples[j + 1] = samples, inval
+
     def _transfer_metadata(self, other: "MDF", message: str = "") -> None:
         self._transfer_events(other)
         self._transfer_header_data(other, message)
@@ -1388,6 +1452,7 @@ class MDF:
 
             idx = 0
             signals: list[Signal] = []
+            reserved: dict[int, int] = {}
             for j, sigs in enumerate(self._mdf._yield_selected_signals(group_index, groups=included_channels)):
                 if not sigs:
                     break
@@ -1395,6 +1460,7 @@ class MDF:
                     sigs = typing.cast(list[Signal], sigs)
                     master = sigs[0].timestamps
                     signals = sigs
+                    reserved = MDF._reserve_invalidation_bits(self, out, included_channels, signals)
                 else:
                     sigs = typing.cast(list[tuple[NDArray[Any], None]], sigs)
                     master = sigs[0][0]
@@ -1496,6 +1562,8 @@ class MDF:
                     else:
                         stop_ = "end of measurement"
                     cg = self.groups[group_index].channel_group
+                    if reserved:
+                        MDF._reserve_invalidation_bits(self, out, included_channels, signals, reserved=reserved)
                     cg_nr = out.append(
                         signals,
                         common_timebase=True,
@@ -1504,8 +1572,11 @@ class MDF:
                     MDF._transfer_channel_group_data(out.groups[cg_nr].channel_group, cg)
 
                 else:
-                    signals_samples = [(sig.samples, sig.invalidation_bits) for sig in signals]
+                    signals_samples: list[tuple[NDArray[Any], NDArray[np.bool] | None]] = [
+                        (sig.samples, sig.invalidation_bits) for sig in signals
+                    ]
                     signals_samples.insert(0, (master, None))
+                    MDF._align_invalidation_bits(signals_samples, reserved, len(master))
                     out.extend(cg_nr, signals_samples)
 
                 idx += 1
@@ -3358,6 +3429,7 @@ class MDF:
                     raise Terminated
 
         for i, (group_index, groups) in enumerate(gps.items()):
+            reserved: dict[int, int] = {}
             for idx, sigs in enumerate(self._mdf._yield_selected_signals(group_index, groups=groups, version=version)):
                 if not sigs:
                     break
@@ -3369,6 +3441,7 @@ class MDF:
                             entry = sig.group_index, sig.channel_index
                             if entry in names_map:
                                 sig.name = names_map[entry]
+                        reserved = MDF._reserve_invalidation_bits(self, mdf, groups, sigs)
                         cg = self.groups[group_index].channel_group
                         cg_nr = mdf.append(
                             sigs,
@@ -3382,8 +3455,9 @@ class MDF:
                         break
 
                 else:
-                    sigs = typing.cast(list[tuple[NDArray[Any], None]], sigs)
-                    mdf.extend(cg_nr, sigs)
+                    sigs_samples = typing.cast(list[tuple[NDArray[Any], NDArray[np.bool] | None]], sigs)
+                    MDF._align_invalidation_bits(sigs_samples, reserved, len(sigs_samples[0][0]))
+                    mdf.extend(cg_nr, sigs_samples)
 
                 if progress and progress.stop:
                     raise Terminated
@@ -3635,6 +3709,7 @@ class MDF:
         included_channel_names: list[list[str]] = []
         cg_map: dict[int, int] = {}
         invalidation_signals: dict[int, dict[int, int]] = {}
+        flagged_in_later: dict[tuple[str, ...], set[str]] = {}
 
         if add_samples_origin:
             dict_conversion: dict[str, object] = {}
@@ -3730,6 +3805,34 @@ class MDF:
                                         f"internal structure of file {i} is different; different channels"
                                     )
 
+                            if _close:
+                                _file.close()
+
+                    if len(files) > 1:
+                        # collect channels flagged in later files so the first append reserves their bits
+                        for _file in files[1:]:
+                            if not isinstance(_file, MDF):
+                                _close = True
+                                _file = MDF(_file, use_display_names=use_display_names)
+                            else:
+                                _close = False
+                            if isinstance(_file._mdf, mdf_v4.MDF4) and not _file._mdf._ignore_invalidation_bits:
+                                for _vg in _file.virtual_groups:
+                                    _inc = _file.included_channels(_vg)[_vg]
+                                    _chs = [
+                                        _file._mdf.groups[_gp].channels[_ch]
+                                        for _gp, _idxs in _inc.items()
+                                        for _ch in _idxs
+                                    ]
+                                    _flagged = {
+                                        ch.name
+                                        for ch in _chs
+                                        if ch.flags & (v4c.FLAG_CN_INVALIDATION_PRESENT | v4c.FLAG_CN_ALL_INVALID)
+                                    }
+                                    if _flagged:
+                                        flagged_in_later.setdefault(
+                                            tuple(sorted(ch.name for ch in _chs)), set()
+                                        ).update(_flagged)
                             if _close:
                                 _file.close()
 
@@ -3872,31 +3975,13 @@ class MDF:
                             first_timestamp = first_signal.timestamps[0]
                             original_first_timestamp = first_timestamp
 
-                        if isinstance(mdf._mdf, mdf_v4.MDF4):
-                            # the output record layout is fixed by the first append, so every channel
-                            # with the invalidation flag gets a bit, even if this fragment is valid
-                            channels = [
-                                (gp_index, mdf._mdf.groups[gp_index].channels[ch_index])
-                                for gp_index, ch_indexes in included_channels.items()
-                                for ch_index in ch_indexes
-                            ]
-                            source_bits: dict[tuple[int, int], int] = {}
-                            invalidation_signals[i] = {}
-                            for j, (gp_index, channel) in enumerate(channels):
-                                if channel.flags & v4c.FLAG_CN_INVALIDATION_PRESENT:
-                                    # channels sharing a source bit keep sharing one output bit
-                                    invalidation_signals[i][j] = source_bits.setdefault(
-                                        (gp_index, channel.pos_invalidation_bit), j
-                                    )
-                                elif signals[j].invalidation_bits is not None:
-                                    invalidation_signals[i][j] = j
-
-                            valid = np.zeros(len(first_signal), dtype=bool)
-                            for j, bit in invalidation_signals[i].items():
-                                bits = signals[j].invalidation_bits
-                                signals[j].invalidation_bits = InvalidationArray(
-                                    valid if bits is None else np.asarray(bits), (0, bit)
-                                )
+                        invalidation_signals[i] = MDF._reserve_invalidation_bits(
+                            mdf,
+                            merged,
+                            included_channels,
+                            signals,
+                            extra_flagged=flagged_in_later.get(tuple(sorted(included_channel_names[i]))),
+                        )
 
                         if add_samples_origin:
                             signals.append(
@@ -3953,19 +4038,7 @@ class MDF:
 
                             signals_samples[0] = master, None
 
-                            if reserved := invalidation_signals.get(i):
-                                # extend packs one mask per reserved channel in their order and keeps the last
-                                # one of a shared bit, so that one combines the masks of all channels on the bit
-                                valid = np.zeros(len(master), dtype=bool)
-                                masks: dict[int, NDArray[np.bool]] = {}
-                                for j, (samples, inval) in enumerate(signals_samples[1:]):
-                                    if (pos := reserved.get(j)) is None:
-                                        inval = None
-                                    else:
-                                        mask = valid if inval is None else np.asarray(inval)
-                                        masks[pos] = mask if pos not in masks else masks[pos] | mask
-                                        inval = InvalidationArray(masks[pos], (0, pos))
-                                    signals_samples[j + 1] = samples, inval
+                            MDF._align_invalidation_bits(signals_samples, invalidation_signals.get(i, {}), len(master))
 
                             if add_samples_origin:
                                 signals_samples.append(
@@ -4180,6 +4253,7 @@ class MDF:
                             timestamps = signals[0].timestamps + offset
                             for sig in signals:
                                 sig.timestamps = timestamps
+                        reserved = MDF._reserve_invalidation_bits(mdf, stacked, included_channels, signals)
                         cg = mdf.groups[group].channel_group
                         dg_cntr = stacked.append(
                             signals,
@@ -4187,11 +4261,12 @@ class MDF:
                         )
                         MDF._transfer_channel_group_data(stacked.groups[dg_cntr].channel_group, cg)
                     else:
-                        signals_samples = typing.cast(list[tuple[NDArray[Any], None]], signals)
+                        signals_samples = typing.cast(list[tuple[NDArray[Any], NDArray[np.bool] | None]], signals)
                         master = signals_samples[0][0]
                         if sync:
                             master = master + offset
                             signals_samples[0] = master, None
+                        MDF._align_invalidation_bits(signals_samples, reserved, len(master))
 
                         stacked.extend(dg_cntr, signals_samples)
 
