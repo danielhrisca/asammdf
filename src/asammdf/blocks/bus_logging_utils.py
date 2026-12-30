@@ -313,7 +313,7 @@ def extract_mux(
     ignore_value2text_conversion: bool = True,
     is_j1939: bool = False,
     is_extended: bool = False,
-) -> dict[tuple[int | None, int | None, bool, int | None, str | None, int, int], dict[str, ExtractedSignal]]:
+) -> dict[tuple[Any, ...], dict[str, ExtractedSignal]]:
     """Extract multiplexed CAN signals from the raw payload.
 
     Parameters
@@ -356,13 +356,10 @@ def extract_mux(
                 if sig.multiplex not in (None, "Multiplexor"):
                     if sig.muxer_for_signal is None:
                         sig.muxer_for_signal = multiplexor_name
-                    if not hasattr(sig, "mux_val_min"):
-                        sig.mux_val_min = sig.mux_val_max = int(sig.multiplex)
-                        sig.mux_val_grp.insert(0, (int(sig.multiplex), int(sig.multiplex)))
+                    if not sig.mux_val_grp:
+                        sig.mux_val_grp.append((int(sig.multiplex), int(sig.multiplex)))
 
-    extracted_signals: dict[
-        tuple[int | None, int | None, bool, int | None, str | None, int, int], dict[str, ExtractedSignal]
-    ] = {}
+    extracted_signals: dict[tuple[Any, ...], dict[str, ExtractedSignal]] = {}
 
     # (Too?) simple check for ISO-TP CAN data - if it has flow control, we believe its ISO-TP
     is_ISOTP = "CanTpFcFrameId" in message.attributes
@@ -387,31 +384,29 @@ def extract_mux(
             ]
         )
 
-    pairs: dict[tuple[int, int], list[Signal]] = {}
+    ranges_map: dict[tuple[tuple[int, int], ...], list[Signal]] = {}
     for signal in message:
         if signal.muxer_for_signal == muxer:
-            try:
-                pair = signal.mux_val_min, signal.mux_val_max
-            except:
-                pair = tuple(signal.mux_val_grp[0]) if signal.mux_val_grp else (0, 0)
-            pair_signals = pairs.setdefault(pair, [])
-            pair_signals.append(signal)
+            ranges = tuple(map(tuple, signal.mux_val_grp))
+            ranges_map.setdefault(ranges, []).append(signal)
 
-    for pair, pair_signals in pairs.items():
-        entry = bus, message_id, is_extended, original_message_id, muxer, *pair
+    for ranges, ranges_signals in ranges_map.items():
+        entry = bus, message_id, is_extended, original_message_id, muxer, ranges
 
         signals = extracted_signals.setdefault(entry, {})
 
         if muxer_values is not None:
-            min_, max_ = pair
-            idx = np.argwhere((min_ <= muxer_values) & (muxer_values <= max_)).ravel()
+            selected = np.zeros(len(muxer_values), dtype=bool)
+            for min_, max_ in ranges:
+                selected |= (min_ <= muxer_values) & (muxer_values <= max_)
+            idx = np.flatnonzero(selected)
             payload_ = payload[idx]
             t_ = t[idx]
         else:
             t_ = t
             payload_ = payload
 
-        for sig in pair_signals:
+        for sig in ranges_signals:
             try:
                 samples = extract_signal(
                     sig,
