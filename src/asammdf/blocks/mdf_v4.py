@@ -5924,7 +5924,6 @@ class MDF4(MDF_Common[Group]):
                     fragment.record_count,
                     fragment.invalidation_data,
                 )
-                offset = offset // record_size
 
                 vals = arange(len(data_bytes) // record_size, dtype=ch_dtype)
                 np.add(vals, offset, out=vals, casting="unsafe")

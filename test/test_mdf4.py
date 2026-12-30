@@ -222,6 +222,32 @@ class TestMDF4(unittest.TestCase):
                         np.testing.assert_array_equal(signal.samples, reference.samples, strict=True)
                         np.testing.assert_array_equal(signal.timestamps, reference.timestamps, strict=True)
 
+    def test_virtual_channel_record_offset(self) -> None:
+        values = np.arange(20, dtype="<u8")
+        master = {
+            "timestamps": values * 0.5,
+            "flags": Signal.Flags.virtual_master,
+            "virtual_master_conversion": {"a": 0.5, "b": 0.0},
+        }
+        index = Signal(values, name="index", **master)
+        index.flags |= Signal.Flags.virtual
+        with MDF(version="4.10") as mdf:
+            mdf.append([Signal(values, name="value", **master), index])
+            self.assertEqual(mdf.groups[0].channels[0].channel_type, v4c.CHANNEL_TYPE_VIRTUAL_MASTER)
+
+            for signal in (
+                mdf.get("index", record_offset=5, record_count=3),
+                mdf.select(["index"], record_offset=5, record_count=3)[0],
+            ):
+                np.testing.assert_array_equal(signal.samples, [5, 6, 7])
+                np.testing.assert_array_equal(signal.timestamps, [2.5, 3.0, 3.5])
+
+            # several fragments
+            mdf.configure(read_fragment_size=16)
+            signal = mdf.get("index")
+            np.testing.assert_array_equal(signal.samples, values)
+            np.testing.assert_array_equal(signal.timestamps, values * 0.5)
+
     def test_invalidation_bit_outside_invalidation_bytes(self) -> None:
         timestamps = np.arange(5, dtype=np.float64)
         samples = np.arange(5, dtype=np.int16)
