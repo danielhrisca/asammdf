@@ -195,19 +195,18 @@ class Signal:  # noqa: PLW1641
         else:
             self._samples: NDArray[Any]
             is_array = isinstance(samples, np.ndarray)
-            if not is_array:
-                samples = np.array(samples)
+            values: NDArray[Any] = samples if isinstance(samples, np.ndarray) else np.array(samples)
 
-            if samples.dtype.kind == "O" and samples.size and all(isinstance(value, str) for value in samples.flat):
-                samples = samples.astype(np.str_)
+            if values.dtype.kind == "O" and values.size and all(isinstance(value, str) for value in values.flat):
+                values = values.astype(np.str_)
 
-            if samples.dtype.kind == "U":
+            if values.dtype.kind == "U":
                 # MDF stores encoded text, not the 4 bytes per character of a numpy text array
-                self._samples, encoding = _encode_text(samples, encoding)
-            elif samples.dtype.kind == "O" and not is_array:
-                self._samples = samples.astype(np.bytes_)
+                self._samples, encoding = _encode_text(values, encoding)
+            elif values.dtype.kind == "O" and not is_array:
+                self._samples = values.astype(np.bytes_)
             else:
-                self._samples = samples
+                self._samples = values
 
             self.timestamps: NDArray[Any]
             if not isinstance(timestamps, np.ndarray):

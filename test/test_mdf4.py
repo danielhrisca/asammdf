@@ -2315,15 +2315,15 @@ class TestMDF4(unittest.TestCase):
         for encoding in (None, "utf-8", "latin-1", "utf-16-le", "utf-16-be"):
             for compact in (True, False):
                 for dtype in ("U", object):
-                    with (
-                        self.subTest(encoding=encoding, compact=compact, dtype=dtype),
-                        MDF(compact_vlsd=compact) as mdf,
-                    ):
+                    with self.subTest(encoding=encoding, compact=compact, dtype=dtype), MDF() as mdf:
+                        assert isinstance(mdf._mdf, MDF4)
+                        mdf._mdf.compact_vlsd = compact
                         signal = Signal(np.array(words, dtype=dtype), timestamps, name="state", encoding=encoding)
                         mdf.append([signal])
                         mdf.extend(0, [(timestamps + 4, None), (np.array([*words[1:], "a longer text"]), None)])
 
                         state = mdf.get("state")
+                        assert state.encoding is not None
                         # numpy drops the trailing zero byte of a UTF-16-LE sample
                         values = [
                             value + b"\0" * (len(value) % 2 * ("16" in state.encoding)) for value in state.samples
