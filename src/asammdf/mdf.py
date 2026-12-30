@@ -3027,6 +3027,9 @@ class MDF:
 
                         if vals.dtype.names:
                             dct.update(decompose(vals))
+                        elif vals.dtype.kind in "SU":
+                            # savemat needs contiguous text, the members of a structure have a stride
+                            dct[name] = np.ascontiguousarray(vals)
                         else:
                             dct[name] = vals
 
