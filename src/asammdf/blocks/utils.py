@@ -1768,16 +1768,18 @@ def is_plain_formula(formula: str, variable: str) -> bool:
     return True
 
 
-def formula_input(values: NDArray[Any], formula: str) -> NDArray[Any]:
-    """Get the raw values in the type used to evaluate a conversion formula.
+def integers_to_float(values: NDArray[Any]) -> NDArray[Any]:
+    """Get integer values as float64, and other values as they are."""
+    return values.astype("f8") if values.dtype.kind in "iu" else values
 
-    numexpr and NumPy compute in an integer type for integer raw values, where a product or a power can
-    overflow. Such formulas get integer raw values as float, except if they have bit operators, which need
-    integers.
+
+def formula_input(values: NDArray[Any], formula: str) -> NDArray[Any]:
+    """Get the raw values in the type used to evaluate a conversion formula with numexpr.
+
+    numexpr computes in an integer type for integer raw values, where a product or a power can overflow.
+    Such formulas get integer raw values as float.
     """
-    if values.dtype.kind in "iu" and re.search(r"\*|\bpow\b", formula) and not re.search(r"[&|^~]|<<|>>", formula):
-        return values.astype("f8")
-    return values
+    return integers_to_float(values) if re.search(r"\*|\bpow\b", formula) else values
 
 
 def _csv_int2bin(val: int) -> str:

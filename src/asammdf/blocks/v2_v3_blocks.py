@@ -26,6 +26,7 @@ from .utils import (
     get_fields,
     get_fmt_v3,
     get_text_v3,
+    integers_to_float,
     is_plain_formula,
     lookup_keys,
     MdfException,
@@ -1754,7 +1755,12 @@ address: {hex(self.address)}
             try:
                 INF = np.inf
                 NaN = np.nan
-                new_values = evaluate(self.formula)
+                try:
+                    new_values = evaluate(self.formula)
+                except NotImplementedError:
+                    # bit operators need integers
+                    X1 = new_values
+                    new_values = evaluate(self.formula)
             except:
                 if lambdify is not None and not is_plain_formula(self.formula, "X1"):
                     logger.warning(f"Unsupported conversion formula {self.formula!r}, the raw values are used")
@@ -1767,7 +1773,8 @@ address: {hex(self.address)}
                         dummify=False,
                         cse=True,
                     )
-                    new_values = expr(X1)
+                    # NumPy would compute in the type of the raw values, also for + and -
+                    new_values = expr(integers_to_float(new_values))
 
         if scalar:
             return typing.cast(np.number[Any], new_values[0])
