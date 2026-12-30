@@ -49,6 +49,14 @@ class TestAlgebraicConversion(unittest.TestCase):
                         self.assertEqual(conv.convert(self.raw).tolist(), self.raw.tolist())
             self.assertEqual(formulas, [])
 
+    def test_formula_transfer_to_mdf3(self) -> None:
+        # MDF 4 formulas can use X or X1, a formula transferred from MDF 3 has X1
+        for formula in ("2 * X + 1", "2 * X1 + 1"):
+            with self.subTest(formula=formula):
+                conversion = conversion_transfer(from_dict({"formula": formula}), version=3)
+                self.assertEqual(conversion.formula, "2 * X1 + 1")
+                self.assertEqual(conversion.convert(self.raw).tolist(), [3.0, 5.0, 7.0])
+
 
 if __name__ == "__main__":
     unittest.main()
