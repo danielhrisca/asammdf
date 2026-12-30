@@ -2458,6 +2458,8 @@ class MDF4(MDF_Common[Group]):
 
                 gp.signal_types.append((v4c.SIGNAL_TYPE_SCALAR, t_size // 8))
 
+        signal_origins: dict[int, tuple[tuple[int, ...], range]] = {}
+
         if self._columnar_storage and remote_master_index is None:
             for signal in signals:
                 self.append(
@@ -2473,6 +2475,7 @@ class MDF4(MDF_Common[Group]):
 
             for signal in signals:
                 unknown_nr = len(inval_bits[InvalidationArray.ORIGIN_UNKNOWN]) if inval_bits else 0
+                signal_index = len(gp.signal_types)
 
                 sig_type = signal_type(signal.samples, signal.name, signal.flags, self.supports_virtual_channels)
 
@@ -2490,9 +2493,12 @@ class MDF4(MDF_Common[Group]):
                     case v4c.SIGNAL_TYPE_VIRTUAL:
                         _, offset = self._append_virtual(signal, gp, offset, inval_bits, fields)
 
-                # extend gets one mask per signal, here a structure and each member take a bit
-                if inval_bits and (bits_nr := len(inval_bits[InvalidationArray.ORIGIN_UNKNOWN]) - unknown_nr) > 0:
-                    gp.signal_invalidation_bits_nr[len(gp.signal_types) - 1] = bits_nr
+                if inval_bits and signal.invalidation_bits is not None:
+                    # without an origin a structure and each member take a bit
+                    signal_origins[signal_index] = (
+                        signal.invalidation_bits.origin,
+                        range(unknown_nr, len(inval_bits[InvalidationArray.ORIGIN_UNKNOWN])),
+                    )
 
         if inval_bits:
             unknown_origin = typing.cast(list[InvalidationArray], inval_bits.pop(InvalidationArray.ORIGIN_UNKNOWN))
@@ -2502,6 +2508,10 @@ class MDF4(MDF_Common[Group]):
             _pos_map = {origin: idx for idx, origin in enumerate(inval_arrays)}
 
             _unknown_pos_map = deque(list(range(len(inval_arrays), len(inval_arrays) + len(unknown_origin))))
+
+            # extend writes the masks of the signals to the same bits
+            for i, (origin, unknown) in signal_origins.items():
+                gp.signal_invalidation_bits[i] = [len(inval_arrays) + idx for idx in unknown] or [_pos_map[origin]]
 
             invalidation_bits_list = typing.cast(list[NDArray[np.bool]], list(inval_arrays.values()) + unknown_origin)
             invalidation_bytes_nr = len(invalidation_bits_list)
@@ -3774,6 +3784,9 @@ class MDF4(MDF_Common[Group]):
                         f'only {len(signals)} were provided'
                     )
             self.virtual_groups[index].cycles_nr += added_cycles
+            if self._columnar_storage:
+                # the groups of the master and the signals are already extended
+                return
 
         stream = self._tempfile
         seek = self._tempfile.seek
@@ -3781,28 +3794,22 @@ class MDF4(MDF_Common[Group]):
         write = self._tempfile.write
 
         fields: list[tuple[NDArray[Any], int]] = []
-        inval_bits_map: dict[tuple[int, ...], list[InvalidationArray] | InvalidationArray] = {
-            InvalidationArray.ORIGIN_UNKNOWN: []
-        }
 
         invalidation_bytes_nr = gp.channel_group.invalidation_bytes_nr
+        inval_bits = zeros((invalidation_bytes_nr * 8, added_cycles), dtype=bool)
         signal_types = typing.cast(list[tuple[int, int]], gp.signal_types)
         for i, ((signal, invalidation_bits), (sig_type, sig_size)) in enumerate(
             zip(signals, signal_types, strict=False)
         ):
-            if invalidation_bytes_nr:
-                if invalidation_bits is not None:
-                    if not isinstance(invalidation_bits, InvalidationArray):
-                        invalidation_array = InvalidationArray(invalidation_bits)
-                    else:
-                        invalidation_array = invalidation_bits
-                    origin = invalidation_array.origin
-                    if origin == InvalidationArray.ORIGIN_UNKNOWN or i in gp.signal_invalidation_bits_nr:
-                        invalidation_arrays = typing.cast(list[InvalidationArray], inval_bits_map[InvalidationArray.ORIGIN_UNKNOWN])
-                        # repeat the mask for each bit the signal took in append
-                        invalidation_arrays.extend([invalidation_array] * gp.signal_invalidation_bits_nr.get(i, 1))
-                    else:
-                        inval_bits_map[origin] = invalidation_array
+            if invalidation_bits is not None:
+                invalidation_bits = np.asarray(invalidation_bits, dtype=bool).reshape(added_cycles)
+                bits = gp.signal_invalidation_bits.get(i, ())
+                for bit in bits:
+                    inval_bits[bit] |= invalidation_bits
+                if not bits and invalidation_bits.any():
+                    logger.error(
+                        f"extend: group {index}, signal {i} lost its invalidation bits because append reserved none"
+                    )
 
             # first add the signals in the simple signal list
             match sig_type:
@@ -3950,27 +3957,7 @@ class MDF4(MDF_Common[Group]):
         record_size = gp.record_size()
 
         if invalidation_bytes_nr:
-            unknown_origin = typing.cast(list[InvalidationArray], inval_bits_map.pop(InvalidationArray.ORIGIN_UNKNOWN))
-            inval_array_map = typing.cast(dict[tuple[int, ...], InvalidationArray], inval_bits_map)
-
-            inval_bits = typing.cast(list[NDArray[np.bool]], list(inval_array_map.values()) + unknown_origin)
-            cycles_nr = len(inval_bits[0])
-            new_invalidation_bytes_nr = len(inval_bits)
-
-            for _ in range(8 - new_invalidation_bytes_nr % 8):
-                inval_bits.append(zeros(cycles_nr, dtype=bool))
-
-            inval_bits.reverse()
-            new_invalidation_bytes_nr = len(inval_bits) // 8
-
-            if new_invalidation_bytes_nr != invalidation_bytes_nr:
-                raise MdfException(
-                    "The invalidation bytes number in the extend methods differs from the one from the append"
-                )
-
-            inval_bits_vals = np.fliplr(
-                np.packbits(array(inval_bits).T).reshape((cycles_nr, invalidation_bytes_nr))
-            ).ravel()
+            inval_bits_vals = np.packbits(inval_bits, axis=0, bitorder="little").T.ravel()
 
             if not self._use_ld_blocks:
                 fields.append((inval_bits_vals, invalidation_bytes_nr))

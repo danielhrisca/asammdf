@@ -1,6 +1,6 @@
 from abc import ABC
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import wraps
 import logging
 from pathlib import Path
@@ -66,7 +66,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         "record",
         "_record_size",
         "record_size_map",
-        "signal_invalidation_bits_nr",
+        "signal_invalidation_bits",
         "signal_types",
         "single_channel_dtype",
         "sorted",
@@ -87,7 +87,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         self.sorted: bool
         self.string_dtypes: list[np.dtype[np.bytes_]] = []
         self._data_blocks: list[DataBlockInfo] | Iterator[DataBlockInfo] | tuple[DataBlockInfo] | Exception = []
-        self.signal_invalidation_bits_nr: dict[int, int] = {}
+        self.signal_invalidation_bits: dict[int, Sequence[int]] = {}
         self.signal_types: _ST = []
         self.single_channel_dtype: DTypeLike | None = None
         self.uses_ld = False

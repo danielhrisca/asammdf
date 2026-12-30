@@ -354,6 +354,24 @@ class TestMDF4(unittest.TestCase):
                 assert signal.invalidation_bits is not None
                 self.assertEqual(signal.invalidation_bits.origin, expected.origin)
 
+    def test_extend_invalidation_bits_keep_position(self) -> None:
+        t = np.arange(6.0)
+        parts = [(t == 2, t == 3), (None, t == 4), (t == 5, None), (None, None)]
+        expected = [[1, 8, 23], [4, 9, 16]]
+        for columnar_storage in (False, True):
+            for first in ((t == 1, t == 4), (t == 1, InvalidationArray(t == 4, (0, 0)))):
+                with MDF(version="4.20", columnar_storage=columnar_storage) as mdf:  # type: ignore[call-arg]
+                    mdf.append(
+                        [Signal(t, t, name=name, invalidation_bits=mask) for name, mask in zip("AB", first, strict=True)],
+                        common_timebase=True,
+                    )
+                    for i, masks in enumerate(parts, 1):
+                        mdf.extend(0, [(t + 6 * i, None), *((t, mask) for mask in masks)])
+                    for name, invalid in zip("AB", expected, strict=True):
+                        signal = mdf.get(name, ignore_invalidation_bits=True)
+                        np.testing.assert_array_equal(signal.timestamps, np.arange(30.0))
+                        np.testing.assert_array_equal(np.flatnonzero(signal.invalidation_bits), invalid)
+
     def test_concatenate_shared_invalidation_bit(self) -> None:
         timestamps = np.arange(10, dtype=np.float64)
         # both channels share one bit in the first file, only the first channel has a bit in the second file
