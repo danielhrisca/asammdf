@@ -82,7 +82,7 @@ def convert(arr: NDArray[Any], ignore_value2text_conversions: bool = False) -> N
 class InvalidationArray(np.ndarray[tuple[int], np.dtype[np.bool]]):
     ORIGIN_UNKNOWN = ORIGIN_UNKNOWN
 
-    def __new__(cls, input_array: ArrayLike, origin: tuple[int, int] = ORIGIN_UNKNOWN) -> "InvalidationArray":
+    def __new__(cls, input_array: ArrayLike, origin: tuple[int, ...] = ORIGIN_UNKNOWN) -> "InvalidationArray":
         obj = np.asarray(input_array).view(cls)
         obj.origin = getattr(input_array, "origin", origin)
         return obj
@@ -90,7 +90,7 @@ class InvalidationArray(np.ndarray[tuple[int], np.dtype[np.bool]]):
     def __array_finalize__(self, obj: NDArray[np.bool] | None) -> None:
         if obj is None:
             return
-        self.origin: tuple[int, int] = getattr(obj, "origin", ORIGIN_UNKNOWN)
+        self.origin: tuple[int, ...] = getattr(obj, "origin", ORIGIN_UNKNOWN)
 
 
 class Signal:  # noqa: PLW1641

@@ -310,6 +310,50 @@ class TestMDF4(unittest.TestCase):
                             np.zeros_like(expected) if bits is None else bits, expected, strict=True
                         )
 
+    def test_append_same_invalidation_bit_of_different_groups(self) -> None:
+        t = np.arange(6.0)
+        masks = {"speed": t == 1, "gear": t == 4}
+        # with column storage each channel is in its own group and uses invalidation bit 0
+        with MDF(version="4.20", columnar_storage=True) as mdf:  # type: ignore[call-arg]
+            mdf.append([Signal(t, t, name=name, invalidation_bits=mask) for name, mask in masks.items()])
+            with mdf.convert("4.10") as converted:
+                for name, mask in masks.items():
+                    signal = converted.get(name, ignore_invalidation_bits=True)
+                    np.testing.assert_array_equal(signal.invalidation_bits, mask)
+
+    def test_append_same_invalidation_bit_of_different_files(self) -> None:
+        t = np.arange(6.0)
+        masks = {"speed": t == 1, "gear": t == 4}
+        with MDF(version="4.10") as merged:
+            signals = []
+            for name, mask in masks.items():
+                with MDF(version="4.10") as mdf:
+                    mdf.append(Signal(t, t, name=name, invalidation_bits=mask))
+                    signals.append(mdf.get(name, ignore_invalidation_bits=True))
+            merged.append(signals)
+            for name, mask in masks.items():
+                signal = merged.get(name, ignore_invalidation_bits=True)
+                np.testing.assert_array_equal(signal.invalidation_bits, mask)
+
+    def test_native_read_shared_invalidation_bit(self) -> None:
+        t = np.arange(6.0)
+        path = Path(self.tempdir.name) / "shared_bit.mf4"
+        with MDF(version="4.10") as mdf:
+            mask = InvalidationArray(t == 1, (0, 0))
+            mdf.append([Signal(t, t, name=name, invalidation_bits=mask) for name in "ABC"], common_timebase=True)
+            mdf.save(path)
+        with MDF(path) as mdf:
+            expected = mdf.get("A", ignore_invalidation_bits=True).invalidation_bits
+            assert expected is not None
+            with (
+                patch("asammdf.mdf.validate_blocks", return_value=True),
+                patch("asammdf.blocks.mdf_v4.validate_blocks", return_value=True),
+            ):
+                signals = [*mdf.select(["A", "B", "C"]), mdf.get("A", ignore_invalidation_bits=True)]
+            for signal in signals:
+                assert signal.invalidation_bits is not None
+                self.assertEqual(signal.invalidation_bits.origin, expected.origin)
+
     def test_concatenate_shared_invalidation_bit(self) -> None:
         timestamps = np.arange(10, dtype=np.float64)
         # both channels share one bit in the first file, only the first channel has a bit in the second file

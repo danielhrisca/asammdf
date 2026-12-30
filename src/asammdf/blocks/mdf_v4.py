@@ -22,6 +22,7 @@ from time import perf_counter
 from traceback import format_exc
 import typing
 from typing import Any, BinaryIO, Final, Literal, overload, SupportsBytes, TYPE_CHECKING, Unpack
+from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import canmatrix
@@ -331,6 +332,10 @@ class MDF4(MDF_Common[Group]):
         )
 
         self._remove_source_from_channel_names = kwargs.get("remove_source_from_channel_names", False)
+
+        # masks of other files can have the same group index and bit number
+        self._mask_source = uuid4().int
+
         self._password = kwargs.get("password", None)
         self._force_attachment_encryption = kwargs.get("force_attachment_encryption", False)
         self.compact_vlsd = kwargs.get("compact_vlsd", False)
@@ -2147,7 +2152,7 @@ class MDF4(MDF_Common[Group]):
             else:
                 self._invalidation_cache[key] = InvalidationArray(
                     inv,
-                    (group_index, pos_invalidation_bit),
+                    (group_index, pos_invalidation_bit, self._mask_source),
                 )
 
         return self._invalidation_cache[key]
@@ -2359,7 +2364,7 @@ class MDF4(MDF_Common[Group]):
         gp.channel_group.comment = comment
         
         if any(sig.invalidation_bits is not None for sig in signals):
-            inval_bits: dict[tuple[int, int], list[InvalidationArray] | InvalidationArray] | None = {
+            inval_bits: dict[tuple[int, ...], list[InvalidationArray] | InvalidationArray] | None = {
                 InvalidationArray.ORIGIN_UNKNOWN: []
             }
             gp.channel_group.invalidation_bytes_nr = 1
@@ -2491,9 +2496,10 @@ class MDF4(MDF_Common[Group]):
 
         if inval_bits:
             unknown_origin = typing.cast(list[InvalidationArray], inval_bits.pop(InvalidationArray.ORIGIN_UNKNOWN))
-            inval_arrays = typing.cast(dict[tuple[int, int], InvalidationArray], inval_bits)
+            inval_arrays = typing.cast(dict[tuple[int, ...], InvalidationArray], inval_bits)
 
-            _pos_map = {key: idx for idx, (_, key) in enumerate(inval_arrays)}
+            # the bit number alone is not unique, the signals can come from different groups and files
+            _pos_map = {origin: idx for idx, origin in enumerate(inval_arrays)}
 
             _unknown_pos_map = deque(list(range(len(inval_arrays), len(inval_arrays) + len(unknown_origin))))
 
@@ -2517,10 +2523,12 @@ class MDF4(MDF_Common[Group]):
 
             for ch in gp.channels.all():
                 if ch.flags & v4c.FLAG_CN_INVALIDATION_PRESENT:
-                    if (pos_invalidation_bit := ch.pos_invalidation_bit) == InvalidationArray.ORIGIN_UNKNOWN[1]:
+                    # until now the origin of the mask, see the _append methods
+                    origin = typing.cast(tuple[int, ...], ch.pos_invalidation_bit)
+                    if origin == InvalidationArray.ORIGIN_UNKNOWN:
                         ch.pos_invalidation_bit = _unknown_pos_map.popleft()
                     else:
-                        ch.pos_invalidation_bit = _pos_map[pos_invalidation_bit]
+                        ch.pos_invalidation_bit = _pos_map[origin]
         else:
             bytes_array = None
             invalidation_bytes_nr = 0
@@ -2809,7 +2817,7 @@ class MDF4(MDF_Common[Group]):
             else:
                 inval_bits[origin] = signal.invalidation_bits
             cn_kwargs["flags"] |= v4c.FLAG_CN_INVALIDATION_PRESENT
-            cn_kwargs["pos_invalidation_bit"] = origin[1]
+            cn_kwargs["pos_invalidation_bit"] = origin
 
         ch = Channel(**cn_kwargs)
         ch.name = name
@@ -2884,7 +2892,7 @@ class MDF4(MDF_Common[Group]):
                         else:
                             inval_bits[origin] = signal.invalidation_bits
                         cn_kwargs["flags"] |= v4c.FLAG_CN_INVALIDATION_PRESENT
-                        cn_kwargs["pos_invalidation_bit"] = origin[1]
+                        cn_kwargs["pos_invalidation_bit"] = origin
 
                     ax_ch = Channel(**cn_kwargs)
                     ax_ch.name = axis.get("ref_name", "") or name
@@ -2918,7 +2926,7 @@ class MDF4(MDF_Common[Group]):
                     else:
                         inval_bits[origin] = signal.invalidation_bits
                     cn_kwargs["flags"] |= v4c.FLAG_CN_INVALIDATION_PRESENT
-                    cn_kwargs["pos_invalidation_bit"] = origin[1]
+                    cn_kwargs["pos_invalidation_bit"] = origin
 
                 field_ch = Channel(**cn_kwargs)
                 field_ch.name = name
@@ -3012,7 +3020,7 @@ class MDF4(MDF_Common[Group]):
             else:
                 inval_bits[origin] = signal.invalidation_bits
             cn_kwargs["flags"] |= v4c.FLAG_CN_INVALIDATION_PRESENT
-            cn_kwargs["pos_invalidation_bit"] = origin[1]
+            cn_kwargs["pos_invalidation_bit"] = origin
 
         ch = Channel(**cn_kwargs)
         ch.name = name
@@ -3093,7 +3101,7 @@ class MDF4(MDF_Common[Group]):
                 else:
                     inval_bits[origin] = signal.invalidation_bits
                 cn_kwargs["flags"] |= v4c.FLAG_CN_INVALIDATION_PRESENT
-                cn_kwargs["pos_invalidation_bit"] = origin[1]
+                cn_kwargs["pos_invalidation_bit"] = origin
 
             ch = Channel(**cn_kwargs)
             ch.name = name
@@ -3217,7 +3225,7 @@ class MDF4(MDF_Common[Group]):
                 else:
                     inval_bits[origin] = signal.invalidation_bits
                 cn_kwargs["flags"] |= v4c.FLAG_CN_INVALIDATION_PRESENT
-                cn_kwargs["pos_invalidation_bit"] = origin[1]
+                cn_kwargs["pos_invalidation_bit"] = origin
 
             ch = Channel(**cn_kwargs)
             ch.name = signal.name
@@ -3375,7 +3383,7 @@ class MDF4(MDF_Common[Group]):
                 else:
                     inval_bits[origin] = signal.invalidation_bits
                 cn_kwargs["flags"] |= v4c.FLAG_CN_INVALIDATION_PRESENT
-                cn_kwargs["pos_invalidation_bit"] = origin[1]
+                cn_kwargs["pos_invalidation_bit"] = origin
 
         ch = Channel(**cn_kwargs)
         ch.name = name
@@ -3444,7 +3452,7 @@ class MDF4(MDF_Common[Group]):
             else:
                 inval_bits[origin] = signal.invalidation_bits
             cn_kwargs["flags"] |= v4c.FLAG_CN_INVALIDATION_PRESENT
-            cn_kwargs["pos_invalidation_bit"] = origin[1]
+            cn_kwargs["pos_invalidation_bit"] = origin
 
         ch = Channel(**cn_kwargs)
         ch.name = name
@@ -3486,7 +3494,7 @@ class MDF4(MDF_Common[Group]):
         signal: Signal,
         group: Group,
         offset: int,
-        inval_bits: dict[tuple[int, int], list[InvalidationArray] | InvalidationArray] | None,
+        inval_bits: dict[tuple[int, ...], list[InvalidationArray] | InvalidationArray] | None,
         fields: list[tuple[NDArray[Any], int]],
         primary: bool = True,
         flags: int=0,
@@ -3571,7 +3579,7 @@ class MDF4(MDF_Common[Group]):
             else:
                 inval_bits[origin] = signal.invalidation_bits
             cn_kwargs["flags"] |= v4c.FLAG_CN_INVALIDATION_PRESENT
-            cn_kwargs["pos_invalidation_bit"] = origin[1]
+            cn_kwargs["pos_invalidation_bit"] = origin  # type: ignore[typeddict-item]
 
         struct_self = ch = Channel(**cn_kwargs)
         ch.name = name
@@ -3773,7 +3781,7 @@ class MDF4(MDF_Common[Group]):
         write = self._tempfile.write
 
         fields: list[tuple[NDArray[Any], int]] = []
-        inval_bits_map: dict[tuple[int, int], list[InvalidationArray] | InvalidationArray] = {
+        inval_bits_map: dict[tuple[int, ...], list[InvalidationArray] | InvalidationArray] = {
             InvalidationArray.ORIGIN_UNKNOWN: []
         }
 
@@ -3943,7 +3951,7 @@ class MDF4(MDF_Common[Group]):
 
         if invalidation_bytes_nr:
             unknown_origin = typing.cast(list[InvalidationArray], inval_bits_map.pop(InvalidationArray.ORIGIN_UNKNOWN))
-            inval_array_map = typing.cast(dict[tuple[int, int], InvalidationArray], inval_bits_map)
+            inval_array_map = typing.cast(dict[tuple[int, ...], InvalidationArray], inval_bits_map)
 
             inval_bits = typing.cast(list[NDArray[np.bool]], list(inval_array_map.values()) + unknown_origin)
             cycles_nr = len(inval_bits[0])
@@ -4878,6 +4886,7 @@ class MDF4(MDF_Common[Group]):
                         timestamps = timestamps[selected]
                     if invalidation_bits is not None:
                         invalidation_bits = invalidation_bits[selected]
+                        invalidation_bits.origin = (*invalidation_bits.origin, self._mask_source)
                         if not ignore_invalidation_bits:
                             # drop the invalid samples like _get_scalar does
                             valid = ~invalidation_bits
