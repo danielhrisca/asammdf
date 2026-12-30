@@ -1938,6 +1938,20 @@ class TestMDF4(unittest.TestCase):
                     mdf.extend(0, [(t + 2, None), (samples, None), (new, None)])
                     np.testing.assert_array_equal(mdf.get("text").samples, [*old, *new])
 
+    def test_structure_text_member(self) -> None:
+        t = np.arange(3.0)
+        record = np.array(
+            [(1, b"ab", 4), (2, b"cde", 5), (3, b"", 6)], dtype=[("a", "u1"), ("text", "S4"), ("b", "<u2")]
+        )
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(record, t, name="frame"))
+            self.assertEqual(mdf.get("frame").samples.tolist(), record.tolist())
+            mdf.extend(0, [(t + 3, None), (record, None)])
+            path = mdf.save(Path(self.tempdir.name) / "text_member.mf4", overwrite=True)
+        with MDF(path) as mdf:
+            self.assertEqual(mdf.get("frame").samples.tolist(), record.tolist() * 2)
+            self.assertEqual(mdf.get("text").samples.tolist(), record["text"].tolist() * 2)
+
     def test_nested_structure_save(self) -> None:
         t = np.arange(3, dtype="<f8")
         raw = np.array([0, 1, 2], dtype=np.uint8)

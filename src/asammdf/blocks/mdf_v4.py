@@ -3621,10 +3621,9 @@ class MDF4(MDF_Common[Group]):
                     channel, _ = self._append_array(new_signal, gp, offset + field_info[1], inval_bits, fields, primary=False, flags=ch.flags)
                 case v4c.SIGNAL_TYPE_CANOPEN:
                     channel, _ = self._append_canopen(new_signal, gp, offset + field_info[1], inval_bits, fields, primary=False, flags=ch.flags)
-                case v4c.SIGNAL_TYPE_SCALAR:
+                case v4c.SIGNAL_TYPE_SCALAR | v4c.SIGNAL_TYPE_STRING:
+                    # the text of a member is part of the structure bytes
                     channel, _ = self._append_scalar(new_signal, gp, offset + field_info[1], inval_bits, fields, primary=False, flags=ch.flags)
-                case v4c.SIGNAL_TYPE_STRING:
-                    channel, _ = self._append_string(new_signal, gp, offset + field_info[1], inval_bits, fields, primary=False, flags=ch.flags)
                 case v4c.SIGNAL_TYPE_STRUCTURE:
                     channel, _ = self._append_structure(new_signal, gp, offset + field_info[1], inval_bits, fields, primary=False, flags=ch.flags)
                 case v4c.SIGNAL_TYPE_VIRTUAL:
