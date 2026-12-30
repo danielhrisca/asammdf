@@ -418,6 +418,19 @@ class TestMDF4(unittest.TestCase):
                     self.assertEqual((units["timestamps"], units["frame.a"], units["speed"]), ("s", "", "km/h"))
                     self.assertEqual((first["frame.a"], first["frame.b"], first["speed"]), ("1", "10", "5"))
 
+    @unittest.skipIf(importlib.util.find_spec("scipy") is None, "scipy is not installed")
+    def test_export_mat_text_members(self) -> None:
+        from scipy.io import loadmat
+
+        conversion = from_dict({"val_0": 0, "val_1": 1, "text_0": b"Rx", "text_1": b"Tx"})
+        direction = np.dtype("u1", metadata={"conversion": conversion})
+        frame = np.array([(1, 0), (2, 1), (3, 0)], dtype=[("id", "<u4"), ("dir", direction)])
+        path = Path(self.tempdir.name) / "text_members.mat"
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(frame, np.arange(3.0), name="frame"))
+            mdf.export("mat", filename=path)
+        self.assertEqual(loadmat(path)["DG0_dir"].tolist(), ["Rx", "Tx", "Rx"])
+
     @unittest.skipIf(
         importlib.util.find_spec("scipy") is None or importlib.util.find_spec("h5py") is None,
         "scipy or h5py is not installed",
