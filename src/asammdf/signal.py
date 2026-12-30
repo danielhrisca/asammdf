@@ -81,6 +81,8 @@ def convert(arr: NDArray[Any], ignore_value2text_conversions: bool = False) -> N
 
 class InvalidationArray(np.ndarray[tuple[int], np.dtype[np.bool]]):
     ORIGIN_UNKNOWN = ORIGIN_UNKNOWN
+    # pickle does not keep the origin
+    origin: tuple[int, ...] = ORIGIN_UNKNOWN
 
     def __new__(cls, input_array: ArrayLike, origin: tuple[int, ...] = ORIGIN_UNKNOWN) -> "InvalidationArray":
         obj = np.asarray(input_array).view(cls)
@@ -90,7 +92,7 @@ class InvalidationArray(np.ndarray[tuple[int], np.dtype[np.bool]]):
     def __array_finalize__(self, obj: NDArray[np.bool] | None) -> None:
         if obj is None:
             return
-        self.origin: tuple[int, ...] = getattr(obj, "origin", ORIGIN_UNKNOWN)
+        self.origin = getattr(obj, "origin", ORIGIN_UNKNOWN)
 
 
 class Signal:  # noqa: PLW1641
@@ -833,18 +835,20 @@ class Signal:  # noqa: PLW1641
                     invalidation_bits = None
                 else:
                     invalidation_bits = InvalidationArray(
-                        np.concatenate((np.zeros(len(self), dtype=bool), other.invalidation_bits)),
-                        other.invalidation_bits.origin,
+                        np.concatenate((np.zeros(len(self), dtype=bool), other.invalidation_bits))
                     )
             else:
                 if other.invalidation_bits is None:
                     invalidation_bits = InvalidationArray(
-                        np.concatenate((self.invalidation_bits, np.zeros(len(other), dtype=bool))),
-                        self.invalidation_bits.origin,
+                        np.concatenate((self.invalidation_bits, np.zeros(len(other), dtype=bool)))
                     )
                 else:
+                    # the new mask is only the one of a channel if both parts are from this channel
+                    origin = self.invalidation_bits.origin
+                    if other.invalidation_bits.origin != origin:
+                        origin = ORIGIN_UNKNOWN
                     invalidation_bits = InvalidationArray(
-                        np.append(self.invalidation_bits, other.invalidation_bits), self.invalidation_bits.origin
+                        np.append(self.invalidation_bits, other.invalidation_bits), origin
                     )
 
             result = Signal(
@@ -1034,12 +1038,13 @@ class Signal:  # noqa: PLW1641
 
             invalidation_bits: NDArray[np.bool] | None
             if s1.invalidation_bits is not None or s2.invalidation_bits is not None:
+                # np.asarray drops the origin, the mask of the result can differ from the ones of both signals
                 if s1.invalidation_bits is None:
-                    invalidation_bits = s2.invalidation_bits
+                    invalidation_bits = np.asarray(s2.invalidation_bits)
                 elif s2.invalidation_bits is None:
-                    invalidation_bits = s1.invalidation_bits
+                    invalidation_bits = np.asarray(s1.invalidation_bits)
                 else:
-                    invalidation_bits = s1.invalidation_bits | s2.invalidation_bits
+                    invalidation_bits = np.asarray(s1.invalidation_bits | s2.invalidation_bits)
             else:
                 invalidation_bits = None
 

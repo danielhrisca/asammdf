@@ -6,6 +6,7 @@ import importlib.util
 from io import BytesIO
 import os
 from pathlib import Path
+import pickle
 import struct
 import tempfile
 import tracemalloc
@@ -353,6 +354,27 @@ class TestMDF4(unittest.TestCase):
             for signal in signals:
                 assert signal.invalidation_bits is not None
                 self.assertEqual(signal.invalidation_bits.origin, expected.origin)
+
+    def test_append_combined_invalidation_bits(self) -> None:
+        t = np.arange(1.0, 7.0)
+        with MDF(version="4.10") as mdf:
+            mdf.append([Signal(t, t, name=name, invalidation_bits=t == i) for name, i in (("A", 2), ("B", 5))])
+            a, b = (mdf.get(name, ignore_invalidation_bits=True) for name in "AB")
+            c = Signal(t[:4], t[:4], name="C")
+            same = a.extend(a).invalidation_bits
+            assert same is not None and a.invalidation_bits is not None
+            self.assertEqual(same.origin, a.invalidation_bits.origin)
+            for signals, expected in (
+                ([a, a - b], [[1], [1, 4]]),
+                ([b, b - c, c - b], [[4], [], []]),
+                ([a.extend(a), a.extend(b)], [[1, 7], [1, 10]]),
+                ([a.extend(a), a.extend(c), c.extend(a)], [[1, 7], [1], [5]]),
+                ([a.extend(pickle.loads(pickle.dumps(b))), pickle.loads(pickle.dumps(a))], [[1, 10], [1]]),
+            ):
+                index = mdf.append(signals)
+                for i, invalid in enumerate(expected, 1):
+                    signal = mdf.get(group=index, index=i, ignore_invalidation_bits=True)
+                    np.testing.assert_array_equal(np.flatnonzero(signal.invalidation_bits), invalid)
 
     def test_extend_invalidation_bits_keep_position(self) -> None:
         t = np.arange(6.0)
