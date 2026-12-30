@@ -1188,8 +1188,10 @@ class TestMDF4(unittest.TestCase):
             saved = mdf.save(Path(TestMDF4.tempdir.name) / "ld_transposed_invalidation_saved.mf4", overwrite=True)
         with MDF(saved) as mdf:
             saved_signal = mdf.get("value", ignore_invalidation_bits=True)
+        with MDF(BytesIO(outfile.read_bytes())) as mdf:
+            filelike_signal = mdf.get("value", ignore_invalidation_bits=True)
 
-        for sig in (signal, saved_signal):
+        for sig in (signal, saved_signal, filelike_signal):
             np.testing.assert_array_equal(sig.samples, np.arange(4, dtype="<u4"), strict=True)
             np.testing.assert_array_equal(sig.invalidation_bits, np.array([0, 1, 0, 1], dtype=bool), strict=True)
 

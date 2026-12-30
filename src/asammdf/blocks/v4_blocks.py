@@ -7236,15 +7236,6 @@ class ListData(_ListDataBase):
                     address += self.data_block_nr * 8
                     for i, value in enumerate(values):
                         self[f"distance_value_{i}"] = value
-
-                self.next_ld_addr = links[0]
-
-                for i in range(self.data_block_nr):
-                    self[f"data_block_addr_{i}"] = links[i + 1]
-
-                if self.flags_ext & v4c.FLAG_LD_EXT_INVALIDATION_PRESENT:
-                    for i in range(self.data_block_nr):
-                        self[f"invalidation_bits_addr_{i}"] = links[self.data_block_nr + 1 + i]
             else:
                 if self.address + COMMON_SIZE > file_limit:
                     logger.warning(f"incomplete block at 0x{self.address:x} exceeds the file size")
@@ -7305,14 +7296,14 @@ class ListData(_ListDataBase):
                     for i, value in enumerate(values):
                         self[f"distance_value_{i}"] = value
 
-                self.next_ld_addr = links[0]
+            self.next_ld_addr = links[0]
 
-                for i in range(self.data_block_nr, 1):
-                    self[f"data_block_addr_{i}"] = links[i]
+            for i in range(self.data_block_nr):
+                self[f"data_block_addr_{i}"] = links[i + 1]
 
-                if self.flags_ext & v4c.FLAG_LD_EXT_INVALIDATION_PRESENT:
-                    for i in range(self.data_block_nr, self.data_block_nr + 1):
-                        self[f"invalidation_bits_addr_{i}"] = links[i]
+            if self.flags_ext & v4c.FLAG_LD_EXT_INVALIDATION_PRESENT:
+                for i in range(self.data_block_nr):
+                    self[f"invalidation_bits_addr_{i}"] = links[self.data_block_nr + 1 + i]
 
         except KeyError:
             self.address = 0
