@@ -23,7 +23,7 @@ from asammdf.blocks import v4_constants as v4c
 from asammdf.blocks.conversion_utils import from_dict
 from asammdf.blocks.mdf_v4 import MDF4
 from asammdf.blocks.source_utils import Source
-from asammdf.blocks.utils import get_fmt_v4, MdfException
+from asammdf.blocks.utils import get_fmt_v4, MdfException, SignalDataBlockInfo
 from asammdf.blocks.v4_blocks import EventBlock, TextBlock
 from asammdf.signal import InvalidationArray
 
@@ -2434,6 +2434,43 @@ class TestMDF4(unittest.TestCase):
             second.append(Signal(t, t, name="b"))
             with self.assertRaisesRegex(MdfException, "different channels"):
                 MDF.concatenate([first, second])
+
+    def test_concatenate_vlsd_members_of_different_length(self) -> None:
+        paths = []
+        for length in (4, 8, 6):
+            record = np.zeros(2, dtype=[("ID", "<u4"), ("DataBytes", "<u8")])
+            record["DataBytes"] = [0, 4 + length]
+            payload = (length.to_bytes(4, "little") + bytes([length] * length)) * 2
+            with MDF(version="4.10") as mdf:
+                signals = [Signal(record, [0.0, 1.0], name="Frame"), Signal(np.ones(2), [0.0, 1.0], name="speed")]
+                # the second file has another channel order
+                mdf.append(signals[::-1] if length == 8 else signals)
+                # store the payloads as signal data, like bus loggers do
+                data_bytes = next(channel for channel in mdf.groups[0].channels.all() if channel.name == "DataBytes")
+                data_bytes.channel_type, data_bytes.data_type = v4c.CHANNEL_TYPE_VLSD, v4c.DATA_TYPE_BYTEARRAY
+                stream = mdf._mdf._tempfile
+                data_bytes.signal_data = [
+                    SignalDataBlockInfo(
+                        address=stream.seek(0, 2),
+                        original_size=len(payload),
+                        compressed_size=len(payload),
+                        location=v4c.LOCATION_TEMPORARY_FILE,
+                    )
+                ]
+                stream.write(payload)
+                paths.append(mdf.save(Path(self.tempdir.name) / f"frames_{length}.mf4", overwrite=True))
+
+        expected = [bytes([length] * length).ljust(8, b"\0") for length in (4, 4, 8, 8, 6, 6)]
+        with MDF(paths[0]) as first, MDF(paths[1]) as second, MDF(paths[2]) as third:
+            for files in (paths, [first, second, third]):
+                with self.subTest(source=type(files[0]).__name__), MDF.concatenate(files, sync=False) as merged:
+                    self.assertEqual([row.tobytes() for row in merged.get("DataBytes").samples], expected)
+            # an error in a later group must not leave the common length in the source file
+            first.append(Signal(np.ones(2), [0.0, 1.0], name="a"))
+            second.append(Signal(np.ones(2), [0.0, 1.0], name="b"))
+            with self.assertRaisesRegex(MdfException, "different channels"):
+                MDF.concatenate([second, first], sync=False)
+            self.assertEqual(first.get("DataBytes").samples.shape, (2, 4))
 
     def test_export_csv_can_frames(self) -> None:
         timestamps = np.array([0.0, 1.0])
