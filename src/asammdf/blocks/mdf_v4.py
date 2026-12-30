@@ -3854,10 +3854,9 @@ class MDF4(MDF_Common[Group]):
                     if not signal.flags["C_CONTIGUOUS"]:
                         signal = np.ascontiguousarray(signal)
 
-                    if signal.itemsize != sig_size:
-                        raise MdfException(
-                            f"extend: array has {signal.itemsize} B/record, expected {sig_size}"
-                        )
+                    itemsize = prod(signal.shape[1:], start=signal.itemsize)
+                    if itemsize != sig_size:
+                        raise MdfException(f"extend: array has {itemsize} B/record, expected {sig_size}")
 
                     fields.append((signal, sig_size))
 

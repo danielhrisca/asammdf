@@ -2119,6 +2119,17 @@ class TestMDF4(unittest.TestCase):
             # a column vector stays a scalar channel
             np.testing.assert_array_equal(mdf.get("col").samples, samples[:, 0], strict=True)
 
+    def test_extend_plain_array(self) -> None:
+        t = np.arange(3.0)
+        for shape in ((3, 6), (3, 2, 3)):
+            samples = np.arange(18, dtype="<f4").reshape(shape)
+            with self.subTest(shape=shape), MDF(version="4.10") as mdf:
+                mdf.append(Signal(samples, t, name="arr"))
+                mdf.extend(0, [(t + 3, None), (samples + 18, None)])
+                np.testing.assert_array_equal(mdf.get("arr").samples["arr"], np.concatenate([samples, samples + 18]))
+                with self.assertRaises(MdfException):
+                    mdf.extend(0, [(t + 6, None), (samples[:, 1:], None)])
+
     def test_event_with_nil_scope(self) -> None:
         # ETAS mdfCombine writes events with a single NIL scope link
         path = Path(self.tempdir.name) / "event_nil_scope.mf4"
