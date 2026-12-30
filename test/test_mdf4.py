@@ -2447,6 +2447,9 @@ class TestMDF4(unittest.TestCase):
         states = {"val_0": 0, "text_0": b"off", "val_1": 1, "text_1": b"on", "val_2": 2, "text_2": b"fault"}
         swapped = {**states, "text_0": b"on", "text_1": b"off"}
 
+        first: dict[str, Any] | None
+        second: dict[str, Any] | None
+
         for first, second in (
             ({"a": 0.5, "b": 0.0}, {"a": 0.1, "b": 0.0}),
             ({"a": 0.5, "b": 0.0}, None),
