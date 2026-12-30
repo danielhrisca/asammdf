@@ -1783,7 +1783,7 @@ class WithMDIArea:
                 if group.channel_group.flags & v4c.FLAG_CG_BUS_EVENT:
                     source = group.channel_group.acq_source
 
-                    names = [ch.name for ch in group.channels]
+                    names = [ch.name for ch in group.channels.all()]
 
                     if source and source.bus_type == v4c.BUS_TYPE_CAN:
                         if "CAN_DataFrame" in names:
@@ -2045,7 +2045,7 @@ class WithMDIArea:
                 if group.channel_group.flags & v4c.FLAG_CG_BUS_EVENT:
                     source = group.channel_group.acq_source
 
-                    names = [ch.name for ch in group.channels]
+                    names = [ch.name for ch in group.channels.all()]
 
                     if source and source.bus_type == v4c.BUS_TYPE_FLEXRAY:
                         if "FLX_Frame" in names:
@@ -2326,7 +2326,7 @@ class WithMDIArea:
                 if group.channel_group.flags & v4c.FLAG_CG_BUS_EVENT:
                     source = group.channel_group.acq_source
 
-                    names = [ch.name for ch in group.channels]
+                    names = [ch.name for ch in group.channels.all()]
 
                     if source and source.bus_type == v4c.BUS_TYPE_LIN:
                         if "LIN_Frame" in names:

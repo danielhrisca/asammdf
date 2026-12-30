@@ -1257,7 +1257,7 @@ class MDF:
                     inv_info.address = tell()
                     write(read(inv_info.compressed_size))
 
-            for ch in gp.channels:
+            for ch in gp.channels.all():
                 if signal_blocks := ch.signal_data:
                     for info in signal_blocks:
                         seek(info.address)
@@ -1881,7 +1881,7 @@ class MDF:
                         inv_info.address = tell()
                         write(read(inv_info.compressed_size))
 
-                for channel in gp.channels:
+                for channel in gp.channels.all():
                     signal_blocks = channel.signal_data
                     if not signal_blocks:
                         continue
@@ -2030,7 +2030,7 @@ class MDF:
                 gp.data_blocks = new_blocks
                 gp.data_location = v4c.LOCATION_TEMPORARY_FILE
 
-                for channel in gp.channels:
+                for channel in gp.channels.all():
                     signal_blocks = channel.signal_data
                     if progress and progress.stop:
                         raise Terminated
@@ -5406,7 +5406,7 @@ class MDF:
                                     size = UINT64_u(stream.read(8))[0] - 24
                                     texts[addr] = randomized_string(size)
 
-                    for v4_ch in v4_gp.channels:
+                    for v4_ch in v4_gp.channels.all():
                         for addr in (v4_ch.name_addr, v4_ch.unit_addr, v4_ch.comment_addr):
                             if addr and addr not in texts:
                                 stream.seek(addr + 8)
@@ -7151,7 +7151,7 @@ class MDF:
             if group.channel_group.flags & v4c.FLAG_CG_BUS_EVENT:
                 source = group.channel_group.acq_source
 
-                names = {ch.name for ch in group.channels}
+                names = {ch.name for ch in group.channels.all()}
 
                 columns: dict[str, object]
                 if source and source.bus_type == v4c.BUS_TYPE_CAN:
