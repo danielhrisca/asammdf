@@ -45,7 +45,7 @@ from .blocks import v2_v3_constants as v3c
 from .blocks import v4_blocks as v4b
 from .blocks import v4_constants as v4c
 from .blocks.compression_utils import decompress, lz_compress
-from .blocks.conversion_utils import from_dict
+from .blocks.conversion_utils import from_dict, to_dict
 from .blocks.cutils import get_channel_raw_bytes_complete
 from .blocks.mdf_common import (
     LastCallInfo,
@@ -57,6 +57,7 @@ from .blocks.options import FloatInterpolation, IntegerInterpolation
 from .blocks.source_utils import Source
 from .blocks.types import (
     BusType,
+    ChannelConversionType,
     ChannelsType,
     CompressionType,
     DbcFileType,
@@ -240,6 +241,35 @@ def get_temporary_filename(path: Path = Path("temporary.mf4"), dir: StrPath | No
             idx += 1
 
     return tmp_path
+
+
+def _is_same_conversion(first: ChannelConversionType | None, second: ChannelConversionType | None) -> bool:
+    if first is second:
+        return True
+
+    # to_dict returns None for the conversion types that it does not support
+    fields = to_dict(first)
+    return fields is not None and fields == to_dict(second)
+
+
+def _is_same_physical(
+    samples: NDArray[Any], first: ChannelConversionType | None, second: ChannelConversionType | None
+) -> bool:
+    """Check if two conversions give the same physical values for the raw samples."""
+    if not len(samples) or samples.dtype.names:
+        return True
+
+    first_values, second_values = (
+        samples if conversion is None else conversion.convert(samples) for conversion in (first, second)
+    )
+    if first_values.dtype.kind in "biuf" and second_values.dtype.kind in "biuf":
+        # the factors of the same conversion can differ in the last digits
+        first_values, second_values = first_values.astype("f8"), second_values.astype("f8")
+        finite = first_values[np.isfinite(first_values)]
+        rounding = 1e-12 * np.abs(finite).max() if finite.size else 0.0
+        return np.allclose(first_values, second_values, rtol=1e-9, atol=rounding, equal_nan=True)
+
+    return np.array_equal(first_values, second_values)
 
 
 class MDF:
@@ -3548,6 +3578,8 @@ class MDF:
         ------
         MdfException
             If there are inconsistencies between the files.
+            This includes channels whose conversion gives other physical values
+            than the conversion of the first file; use `stack` for such files.
 
         Examples
         --------
@@ -3632,6 +3664,7 @@ class MDF:
             offsets = [0 for _ in files]
 
         cg_dtypes: dict[int, list[np.dtype[Any]]] = {}
+        first_conversions: dict[int, list[ChannelConversionType | None]] = {}
         included_channel_names: list[list[str]] = []
         cg_map: dict[int, int] = {}
         invalidation_signals: dict[int, dict[int, int]] = {}
@@ -3850,6 +3883,19 @@ class MDF:
                 if not included_channels:
                     continue
 
+                # channels of a later file with another conversion than in the first file
+                changed_conversions: list[tuple[int, ChannelConversionType | None, ChannelConversionType | None]] = []
+                if mdf_index:
+                    for j, conversion in enumerate(
+                        mdf.groups[gp_index].channels[ch_index].conversion
+                        for gp_index, channels in included_channels.items()
+                        for ch_index in channels
+                    ):
+                        j = remap[j] if different_channel_order else j
+                        first_conversion = first_conversions[i][j]
+                        if not _is_same_conversion(conversion, first_conversion):
+                            changed_conversions.append((j, conversion, first_conversion))
+
                 last_timestamp = last_timestamps[i]
                 first_timestamp = None
                 original_first_timestamp = None
@@ -3916,6 +3962,7 @@ class MDF:
                         MDF._transfer_channel_group_data(merged.groups[cg_nr].channel_group, cg)
                         cg_map[group_index] = cg_nr
                         cg_dtypes[cg_nr] = [sig.samples.dtype for sig in signals]
+                        first_conversions[i] = [sig.conversion for sig in signals]
 
                     else:
                         if different_channel_order:
@@ -3992,6 +4039,18 @@ class MDF:
                                     raise MdfException(
                                         f"internal structure of file {mdf_index} is different; "
                                         f"channel {name} has data type {samples.dtype} instead of {dtype}"
+                                    )
+
+                            # it also sets the conversions, so the raw values must mean the same there
+                            for j, conversion, first_conversion in changed_conversions:
+                                samples, inval = signals_samples[j + 1]
+                                if inval is not None:
+                                    samples = samples[~np.asarray(inval)]
+                                if not _is_same_physical(samples, conversion, first_conversion):
+                                    raise MdfException(
+                                        f"internal structure of file {mdf_index} is different; "
+                                        f"channel {included_channel_names[i][j]} has another conversion. "
+                                        "MDF.stack keeps the conversions of all files"
                                     )
                             merged.extend(cg_nr, signals_samples)
 
