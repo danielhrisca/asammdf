@@ -43,9 +43,11 @@ from .utils import (
     extract_ev_tool,
     extract_xml_comment,
     FLOAT64_u,
+    formula_input,
     get_fmt_v4,
     get_text_v4,
     handle_incomplete_block,
+    integers_to_float,
     is_file_like,
     is_plain_formula,
     lookup_keys,
@@ -3911,11 +3913,16 @@ class ChannelConversion(_ChannelConversionBase):
                         new_values = (P1 * X**2 + P2 * X + P3) / (P4 * X**2 + P5 * X + P6)
 
         elif conversion_type == v4c.CONVERSION_TYPE_ALG:
+            X = formula_input(new_values, self.formula)
             try:
-                X = new_values
                 INF = np.inf
                 NaN = np.nan
-                new_values = evaluate(self.formula.replace("X1", "X"))
+                try:
+                    new_values = evaluate(self.formula.replace("X1", "X"))
+                except NotImplementedError:
+                    # bit operators need integers
+                    X = new_values
+                    new_values = evaluate(self.formula.replace("X1", "X"))
             except:
                 formula = self.formula.replace("X1", "X")
                 if lambdify is not None and not is_plain_formula(formula, "X"):
@@ -3929,7 +3936,8 @@ class ChannelConversion(_ChannelConversionBase):
                         dummify=False,
                         cse=True,
                     )
-                    new_values = expr(new_values)
+                    # NumPy would compute in the type of the raw values, also for + and -
+                    new_values = expr(integers_to_float(new_values))
 
         elif conversion_type in (v4c.CONVERSION_TYPE_TABI, v4c.CONVERSION_TYPE_TAB):
             nr = self.val_param_nr // 2

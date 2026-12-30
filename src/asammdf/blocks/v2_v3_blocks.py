@@ -22,9 +22,11 @@ from .. import tool
 from . import v2_v3_constants as v23c
 from .utils import (
     BlockKwargs,
+    formula_input,
     get_fields,
     get_fmt_v3,
     get_text_v3,
+    integers_to_float,
     is_plain_formula,
     lookup_keys,
     MdfException,
@@ -1749,11 +1751,16 @@ address: {hex(self.address)}
         elif conversion_type == v23c.CONVERSION_TYPE_FORMULA:
             # pylint: disable=unused-variable,C0103
 
+            X1 = formula_input(new_values, self.formula)
             try:
-                X1 = new_values
                 INF = np.inf
                 NaN = np.nan
-                new_values = evaluate(self.formula)
+                try:
+                    new_values = evaluate(self.formula)
+                except NotImplementedError:
+                    # bit operators need integers
+                    X1 = new_values
+                    new_values = evaluate(self.formula)
             except:
                 if lambdify is not None and not is_plain_formula(self.formula, "X1"):
                     logger.warning(f"Unsupported conversion formula {self.formula!r}, the raw values are used")
@@ -1766,7 +1773,8 @@ address: {hex(self.address)}
                         dummify=False,
                         cse=True,
                     )
-                    new_values = expr(new_values)
+                    # NumPy would compute in the type of the raw values, also for + and -
+                    new_values = expr(integers_to_float(new_values))
 
         if scalar:
             return typing.cast(np.number[Any], new_values[0])
