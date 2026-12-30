@@ -2481,6 +2481,41 @@ class TestMDF4(unittest.TestCase):
                         rows = list(csv.DictReader(csv_file))
                     self.assertEqual([row["CAN_DataFrame.ID"] for row in rows], ["7E0", "nan"])
 
+    def test_export_asc_structure_members(self) -> None:
+        frame = np.zeros(
+            2,
+            dtype=[
+                ("CAN_DataFrame.BusChannel", "u1"),
+                ("CAN_DataFrame.ID", "<u4"),
+                ("CAN_DataFrame.IDE", "u1"),
+                ("CAN_DataFrame.Dir", "u1"),
+                ("CAN_DataFrame.DLC", "u1"),
+                ("CAN_DataFrame.DataLength", "u1"),
+                ("CAN_DataFrame.DataBytes", "u1", (8,)),
+            ],
+        )
+        frame["CAN_DataFrame.ID"] = 0x123
+        frame["CAN_DataFrame.IDE"] = [0, 1]
+        frame["CAN_DataFrame.Dir"] = [0, 1]
+        frame["CAN_DataFrame.DLC"] = frame["CAN_DataFrame.DataLength"] = 8
+        source = Source("CAN", "CAN", "", v4c.SOURCE_BUS, v4c.BUS_TYPE_CAN)
+        path = Path(self.tempdir.name) / "frames.asc"
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(frame, [0.0, 1.0], name="CAN_DataFrame", source=source))
+            mdf.export("asc", path)
+
+        rows = [line.split() for line in path.read_text().splitlines()[3:]]
+        self.assertEqual([row[2:4] for row in rows], [["123", "Rx"], ["123x", "Tx"]])
+
+    def test_scramble_structure_members(self) -> None:
+        record = np.zeros(3, dtype=[("secret_speed", "<u2"), ("secret_state", "u1")])
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(record, np.arange(3.0), name="secret_frame"))
+            self.assertIn("channel 3", str(mdf.info()["group 0"]))
+            path = mdf.save(Path(self.tempdir.name) / "members.mf4", overwrite=True)
+
+        self.assertNotIn(b"secret", MDF.scramble(path).read_bytes())
+
     def test_columnar_master_writeable(self) -> None:
         t = np.arange(500, dtype="f8") * 0.01
         with MDF(version="4.20", columnar_storage=True) as mdf:  # type: ignore[call-arg]

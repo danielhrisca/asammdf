@@ -7755,7 +7755,7 @@ class MDF4(MDF_Common[Group]):
             inf["cycles"] = gp.channel_group.cycles_nr
             inf["comment"] = gp.channel_group.comment
             inf["channels count"] = len(gp.channels)
-            for j, channel in enumerate(gp.channels):
+            for j, channel in enumerate(gp.channels.all()):
                 name = channel.name
 
                 ch_type = v4c.CHANNEL_TYPE_TO_DESCRIPTION[channel.channel_type]
