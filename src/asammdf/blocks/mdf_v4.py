@@ -4998,7 +4998,7 @@ class MDF4(MDF_Common[Group]):
             else:
                 attachment = None
 
-            master_metadata = self._master_channel_metadata.get(gp_nr, None)
+            master_metadata = self._master_channel_metadata.get(self.virtual_groups_map.get(gp_nr, gp_nr))
 
             if channel_type == v4c.CHANNEL_TYPE_SYNC:
                 flags = Signal.Flags.stream_sync
@@ -6681,15 +6681,18 @@ class MDF4(MDF_Common[Group]):
                     primary = set(group.channels.primary_channels())
                     gps_idx = gps_idx & primary
 
-                    gp_master = self.masters_db.get(gp_index, None)
-                    if gp_master is not None and gp_master in gps_idx:
-                        gps_idx.remove(gp_master)
-
                 if master not in result:
                     result[master] = {}
                     result[master][master] = [self.masters_db.get(master, None)]  # type: ignore[list-item]
 
                 result[master][gp_index] = sorted(gps_idx)
+
+            if skip_master:
+                # the other channels bring the master along as their timestamps
+                for master, gps in result.items():
+                    others = {gp: [ch for ch in chs if ch != self.masters_db.get(gp)] for gp, chs in gps.items()}
+                    if minimal or any(others.values()):
+                        result[master] = others
 
         return result
 
