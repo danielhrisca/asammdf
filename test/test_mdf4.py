@@ -1922,6 +1922,36 @@ class TestMDF4(unittest.TestCase):
                         saved.get("plain").samples, np.array([1, 3], dtype=np.int16), strict=True
                     )
 
+    def test_extend_text_after_structure(self) -> None:
+        t = np.arange(2.0)
+        record = np.array([(1, 2), (3, 4)], dtype=[("a", "u1"), ("b", "<u2")])
+        old, new = np.array([b"ab", b"cd"]), np.array([b"uv", b"wx"])
+        curve = np.zeros(2, dtype=[("curve", "<f4", (3,)), ("axis", "<f4", (3,))])
+        for name, samples in (("structure", record), ("curve", curve), ("virtual", np.arange(2, dtype="u8"))):
+            flags = Signal.Flags.virtual if name == "virtual" else Signal.Flags.no_flags
+            for compact in (False, True):
+                mdf = MDF(version="4.10", compact_vlsd=compact)  # type: ignore[call-arg]
+                with self.subTest(first=name, compact_vlsd=compact), mdf:
+                    mdf.append(
+                        [Signal(samples, t, name=name, flags=flags), Signal(old, t, name="text", encoding="utf-8")]
+                    )
+                    mdf.extend(0, [(t + 2, None), (samples, None), (new, None)])
+                    np.testing.assert_array_equal(mdf.get("text").samples, [*old, *new])
+
+    def test_structure_text_member(self) -> None:
+        t = np.arange(3.0)
+        record = np.array(
+            [(1, b"ab", 4), (2, b"cde", 5), (3, b"", 6)], dtype=[("a", "u1"), ("text", "S4"), ("b", "<u2")]
+        )
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(record, t, name="frame"))
+            self.assertEqual(mdf.get("frame").samples.tolist(), record.tolist())
+            mdf.extend(0, [(t + 3, None), (record, None)])
+            path = mdf.save(Path(self.tempdir.name) / "text_member.mf4", overwrite=True)
+        with MDF(path) as mdf:
+            self.assertEqual(mdf.get("frame").samples.tolist(), record.tolist() * 2)
+            self.assertEqual(mdf.get("text").samples.tolist(), record["text"].tolist() * 2)
+
     def test_nested_structure_save(self) -> None:
         t = np.arange(3, dtype="<f8")
         raw = np.array([0, 1, 2], dtype=np.uint8)
@@ -2088,6 +2118,17 @@ class TestMDF4(unittest.TestCase):
             self.assertTrue(np.array_equal(mdf.get("x").samples, timestamps * 2))
             # a column vector stays a scalar channel
             np.testing.assert_array_equal(mdf.get("col").samples, samples[:, 0], strict=True)
+
+    def test_extend_plain_array(self) -> None:
+        t = np.arange(3.0)
+        for shape in ((3, 6), (3, 2, 3)):
+            samples = np.arange(18, dtype="<f4").reshape(shape)
+            with self.subTest(shape=shape), MDF(version="4.10") as mdf:
+                mdf.append(Signal(samples, t, name="arr"))
+                mdf.extend(0, [(t + 3, None), (samples + 18, None)])
+                np.testing.assert_array_equal(mdf.get("arr").samples["arr"], np.concatenate([samples, samples + 18]))
+                with self.assertRaises(MdfException):
+                    mdf.extend(0, [(t + 6, None), (samples[:, 1:], None)])
 
     def test_event_with_nil_scope(self) -> None:
         # ETAS mdfCombine writes events with a single NIL scope link
