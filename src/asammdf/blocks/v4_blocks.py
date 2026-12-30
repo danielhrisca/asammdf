@@ -43,6 +43,7 @@ from .utils import (
     extract_ev_tool,
     extract_xml_comment,
     FLOAT64_u,
+    formula_input,
     get_fmt_v4,
     get_text_v4,
     handle_incomplete_block,
@@ -3911,8 +3912,8 @@ class ChannelConversion(_ChannelConversionBase):
                         new_values = (P1 * X**2 + P2 * X + P3) / (P4 * X**2 + P5 * X + P6)
 
         elif conversion_type == v4c.CONVERSION_TYPE_ALG:
+            X = formula_input(new_values, self.formula)
             try:
-                X = new_values
                 INF = np.inf
                 NaN = np.nan
                 new_values = evaluate(self.formula.replace("X1", "X"))
@@ -3929,7 +3930,7 @@ class ChannelConversion(_ChannelConversionBase):
                         dummify=False,
                         cse=True,
                     )
-                    new_values = expr(new_values)
+                    new_values = expr(X)
 
         elif conversion_type in (v4c.CONVERSION_TYPE_TABI, v4c.CONVERSION_TYPE_TAB):
             nr = self.val_param_nr // 2

@@ -22,6 +22,37 @@ class TestAlgebraicConversion(unittest.TestCase):
         # MDF 3 uses the same fallback
         self.assertEqual(conversion_transfer(conversion, version=3).convert(self.raw).tolist(), expected)
 
+    def test_product_of_integer_raw_values(self) -> None:
+        for formula, dtype, raw, expected in (
+            ("X**2", np.uint16, [3, 50000], [9.0, 2.5e9]),
+            ("X*X/1000", np.uint16, [3, 50000], [0.009, 2.5e6]),
+            ("X*100000", np.int16, [-3, 30000], [-3e5, 3e9]),
+            ("X**2", np.uint32, [3, 4000000000], [9.0, 1.6e19]),
+        ):
+            conversion = from_dict({"formula": formula})
+            values = np.array(raw, dtype=dtype)
+            with self.subTest(formula=formula, dtype=dtype):
+                self.assertEqual(conversion.convert(values).tolist(), expected)
+                # MDF 3 uses the same formula
+                self.assertEqual(conversion_transfer(conversion, version=3).convert(values).tolist(), expected)
+
+    @unittest.skipIf(v4_blocks.lambdify is None, "sympy is not installed")
+    def test_pow_of_integer_raw_values(self) -> None:
+        # numexpr doesn't know pow, the sympy fallback computes it with NumPy
+        conversion = from_dict({"formula": "pow(X, 2)"})
+        values = np.array([3, 200], dtype=np.uint8)
+
+        self.assertEqual(conversion.convert(values).tolist(), [9.0, 40000.0])
+        self.assertEqual(conversion_transfer(conversion, version=3).convert(values).tolist(), [9.0, 40000.0])
+
+    def test_bit_operators_need_integer_raw_values(self) -> None:
+        values = np.array([18, 35], dtype=np.uint8)
+        for formula, expected in (("(X & 15) * 2", [4, 6]), ("(X >> 4) * 0.5", [0.5, 1.0])):
+            conversion = from_dict({"formula": formula})
+            with self.subTest(formula=formula):
+                self.assertEqual(conversion.convert(values).tolist(), expected)
+                self.assertEqual(conversion_transfer(conversion, version=3).convert(values).tolist(), expected)
+
     def test_formula_passed_to_lambdify(self) -> None:
         formulas: list[str] = []
 

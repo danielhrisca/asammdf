@@ -22,6 +22,7 @@ from .. import tool
 from . import v2_v3_constants as v23c
 from .utils import (
     BlockKwargs,
+    formula_input,
     get_fields,
     get_fmt_v3,
     get_text_v3,
@@ -1749,8 +1750,8 @@ address: {hex(self.address)}
         elif conversion_type == v23c.CONVERSION_TYPE_FORMULA:
             # pylint: disable=unused-variable,C0103
 
+            X1 = formula_input(new_values, self.formula)
             try:
-                X1 = new_values
                 INF = np.inf
                 NaN = np.nan
                 new_values = evaluate(self.formula)
@@ -1766,7 +1767,7 @@ address: {hex(self.address)}
                         dummify=False,
                         cse=True,
                     )
-                    new_values = expr(new_values)
+                    new_values = expr(X1)
 
         if scalar:
             return typing.cast(np.number[Any], new_values[0])
