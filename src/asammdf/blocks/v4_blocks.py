@@ -167,7 +167,7 @@ def dtype_with_composition(channel):
                     comp_dtype = replace_metadata(comp_dtype, "", "conversion", comp_channel.conversion)
                 comp_offset = max(comp_channel.byte_offset - offset, 0)
 
-                if comp_dtype.shape:
+                if comp_dtype.shape and comp_channel.composition:
                     comp_dtype = np.dtype([(comp_channel.name, comp_dtype.base, comp_dtype.shape)])
 
                 names.append(db.get_unique_name(comp_channel.name))
