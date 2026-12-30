@@ -3486,6 +3486,19 @@ class MDF:
             )
 
     @staticmethod
+    def _yield_with_vlsd_lengths(
+        mdf: "MDF", vlsd_max_length: dict[tuple[int, str], int], group_index: int, groups: dict[int, list[int]]
+    ) -> Iterator[Any]:
+        """Yield the signals of a group padded to common VLSD lengths, without leaving the lengths in the file."""
+        mdf._mdf.vlsd_max_length.update(vlsd_max_length)
+        mdf._mdf.determine_max_vlsd_sample_size.cache_clear()
+        try:
+            yield from mdf._mdf._yield_selected_signals(group_index, groups=groups)
+        finally:
+            mdf._mdf.vlsd_max_length.clear()
+            mdf._mdf.determine_max_vlsd_sample_size.cache_clear()
+
+    @staticmethod
     def concatenate(
         files: Sequence[Union["MDF", FileLike, StrPath]],
         version: str | Version = "4.10",
@@ -3632,6 +3645,8 @@ class MDF:
             offsets = [0 for _ in files]
 
         cg_dtypes: dict[int, list[np.dtype[Any]]] = {}
+        # maximum over all files, collected with the first one
+        vlsd_max_length: dict[tuple[int, str], int] = {}
         included_channel_names: list[list[str]] = []
         cg_map: dict[int, int] = {}
         invalidation_signals: dict[int, dict[int, int]] = {}
@@ -3677,8 +3692,6 @@ class MDF:
             reorder_channel_groups = False
             cg_translations: dict[int, int | None] = {}
 
-            vlsd_max_length: dict[tuple[int, str], int] = {}
-
             if mdf_index == 0:
                 last_timestamps = [None for gp in mdf.virtual_groups]
                 groups_nr = len(last_timestamps)
@@ -3695,40 +3708,33 @@ class MDF:
                             raise Terminated
 
                 if isinstance(first_mdf._mdf, mdf_v4.MDF4):
-                    w_mdf = first_mdf
-
-                    vlds_channels: list[tuple[str, int, int]] = []
-
                     for _gp_idx, _gp in enumerate(first_mdf._mdf.groups):
-                        for _ch_idx, _ch in enumerate(_gp.channels):
+                        for _ch in _gp.channels.all():
                             if _ch.channel_type == v4c.CHANNEL_TYPE_VLSD:
-                                vlds_channels.append((_ch.name, _gp_idx, _ch_idx))
-
                                 vlsd_max_length[(_gp_idx, _ch.name)] = 0
 
                     if vlsd_max_length:
                         for i, _file in enumerate(files):
+                            if i == 0:
+                                _file = first_mdf
                             if not isinstance(_file, MDF):
                                 _close = True
-                                _file = MDF(_file)
+                                _file = MDF(_file, use_display_names=use_display_names)
                             else:
                                 _close = False
 
                             _file._mdf.determine_max_vlsd_sample_size.cache_clear()
 
-                            for _ch_name, _gp_idx, _ch_idx in vlds_channels:
-                                key = (_gp_idx, _ch_name)
-                                for _second_gp_idx, _second_ch_idx in w_mdf.whereis(_ch_name):
-                                    if _second_gp_idx == _gp_idx:
-                                        vlsd_max_length[key] = max(
-                                            vlsd_max_length[key],
-                                            _file._mdf.determine_max_vlsd_sample_size(_second_gp_idx, _second_ch_idx),
-                                        )
-                                        break
-                                else:
-                                    raise MdfException(
-                                        f"internal structure of file {i} is different; different channels"
-                                    )
+                            for (_gp_idx, _ch_name), _length in vlsd_max_length.items():
+                                for _file_gp_idx, _ch_idx in _file.whereis(_ch_name):
+                                    # whereis also finds display names
+                                    if (
+                                        _file_gp_idx == _gp_idx
+                                        and _file.groups[_gp_idx].channels[_ch_idx].name == _ch_name
+                                    ):
+                                        _size = _file._mdf.determine_max_vlsd_sample_size(_gp_idx, _ch_idx)
+                                        _length = max(_length, _size)
+                                vlsd_max_length[_gp_idx, _ch_name] = _length
 
                             if _close:
                                 _file.close()
@@ -3854,10 +3860,9 @@ class MDF:
                 first_timestamp = None
                 original_first_timestamp = None
 
-                mdf._mdf.vlsd_max_length.clear()
-                mdf._mdf.vlsd_max_length.update(vlsd_max_length)
-
-                for idx, signals in enumerate(mdf._mdf._yield_selected_signals(group_index, groups=included_channels)):
+                for idx, signals in enumerate(
+                    MDF._yield_with_vlsd_lengths(mdf, vlsd_max_length, group_index, included_channels)
+                ):
                     if not signals:
                         break
                     if mdf_index == 0 and idx == 0:
