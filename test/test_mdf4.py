@@ -2427,6 +2427,22 @@ class TestMDF4(unittest.TestCase):
         with MDF(path) as mdf:
             self.assertTrue(np.array_equal(mdf.get("sig").samples, samples))
 
+    def test_filter_writes_master_once(self) -> None:
+        t = np.arange(3.0)
+        for version, columnar in (("4.10", False), ("4.20", True)):
+            with MDF(version=version, columnar_storage=columnar) as mdf:  # type: ignore[call-arg]
+                signals = [Signal(t + 10, t, name="speed"), Signal(t + 20, t, name="gear")]
+                signals[0].master_metadata = "angle", v4c.SYNC_TYPE_ANGLE
+                mdf.append(signals)
+                for channels in (["speed"], ["angle", "speed"]):
+                    with self.subTest(version=version, channels=channels), mdf.filter(channels) as filtered:
+                        self.assertEqual(sorted(filtered.channels_db), ["angle", "speed"])
+                        self.assertEqual(filtered.get("speed").master_metadata, ("angle", v4c.SYNC_TYPE_ANGLE))
+                        np.testing.assert_array_equal(filtered.get("angle").samples, t)
+                        np.testing.assert_array_equal(filtered.get("speed").samples, t + 10)
+                # select still returns the selected master
+                self.assertEqual([signal.name for signal in mdf.select(["angle", "speed"])], ["angle", "speed"])
+
     def test_concatenate_different_channel_names(self) -> None:
         t = np.arange(3, dtype="f8")
         with MDF() as first, MDF() as second:
