@@ -274,6 +274,38 @@ class TestBusFrameSelection(unittest.TestCase):
                     self.assertEqual(len(out.groups), 1)
                     self.assertTrue(np.array_equal(out.get("EngRqedSpeed").samples, speed))
 
+    def test_multiplexer_value_ranges(self) -> None:
+        dbc = load_can_database(
+            "mux.dbc",
+            contents="""VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: ECU
+
+BO_ 291 Message: 8 ECU
+ SG_ Mux M : 8|8@1+ (1,0) [0|255] "" ECU
+ SG_ Single m1 : 16|8@1+ (1,0) [0|255] "" ECU
+ SG_ Range m3 : 16|8@1+ (1,0) [0|255] "" ECU
+ SG_ List m8 : 16|8@1+ (1,0) [0|255] "" ECU
+
+SG_MUL_VAL_ 291 Range Mux 3-5;
+SG_MUL_VAL_ 291 List Mux 8-8, 10-11;
+""",
+        )
+        # can_logging writes little endian numbers to bytes 1 and 2: the multiplexer 0 to 11 and the value 20 to 31
+        speeds = [(i + 256 * (i + 20)) * 0.125 for i in range(12)]
+        with (
+            can_logging([0x123] * 12, [0] * 12, speeds) as mdf,
+            mdf.extract_bus_logging({"CAN": [(dbc, 0)]}) as out,
+        ):
+            for name, frames in {"Single": [1], "Range": [3, 4, 5], "List": [8, 10, 11]}.items():
+                signal = out.get(name)
+                np.testing.assert_array_equal(signal.samples, np.array(frames) + 20)
+                np.testing.assert_allclose(signal.timestamps, np.array(frames) * 0.01)
+
     def test_lin_frames_of_each_bus(self) -> None:
         dbc = load_can_database(
             "lin.dbc",

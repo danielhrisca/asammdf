@@ -7853,7 +7853,7 @@ class MDF4(MDF_Common[Group]):
                 for msg_id, message in messages.items()
             }
 
-            msg_map: dict[tuple[int | None, int | None, bool, int | None, str | None, int, int], int] = {}
+            msg_map: dict[tuple[Any, ...], int] = {}
             j1939_ids: dict[tuple[int, int, int, str], int] = {}
 
             for i, group in enumerate(self.groups):
@@ -10323,7 +10323,7 @@ class MDF4(MDF_Common[Group]):
         else:
             messages = {frame.arbitration_id.id: frame for frame in dbc}
 
-            msg_map: dict[tuple[int | None, int | None, bool, int | None, str | None, int, int], int] = {}
+            msg_map: dict[tuple[Any, ...], int] = {}
 
             data = self._load_data(group)
 
