@@ -4,6 +4,7 @@ from collections.abc import Iterator, Sequence
 from datetime import datetime, timedelta, timezone, UTC
 from getpass import getuser
 import logging
+import re
 from struct import pack, unpack, unpack_from
 import sys
 from textwrap import wrap
@@ -1114,9 +1115,9 @@ class ChannelConversion(_ChannelConversionBase):
 
             elif conv_type == v23c.CONVERSION_TYPE_FORMULA:
                 self.formula_field = block[v23c.CC_COMMON_SHORT_SIZE :]
-                self.formula = self.formula_field.decode("latin-1").strip(" \t\r\n\0").replace("x", "X")
-                if "X1" not in self.formula:
-                    self.formula = self.formula.replace("X", "X1")
+                formula_text = self.formula_field.decode("latin-1").strip(" \t\r\n\0")
+                # only the variable, not the x in function names like exp
+                self.formula = re.sub(r"\b[xX]1?\b", "X1", formula_text)
 
             elif conv_type in (v23c.CONVERSION_TYPE_TABI, v23c.CONVERSION_TYPE_TAB):
                 nr = self.ref_param_nr
@@ -1753,7 +1754,8 @@ address: {hex(self.address)}
                 X1 = new_values
                 INF = np.inf
                 NaN = np.nan
-                new_values = evaluate(self.formula)
+                # max and min reduce all samples to one value in numexpr
+                new_values = evaluate(re.sub(r"\b(max|min)\b", r"\1imum", self.formula))
             except:
                 if lambdify is not None and not is_plain_formula(self.formula, "X1"):
                     logger.warning(f"Unsupported conversion formula {self.formula!r}, the raw values are used")

@@ -1730,10 +1730,11 @@ def lookup_keys(keys: list[Any]) -> NDArray[Any]:
     return np.array(keys)
 
 
-# the functions numexpr knows, plus the short names of the inverse functions, ln and pow, which sympy maps to NumPy
+# the functions numexpr knows, plus the short names of the inverse functions, ln and pow, which sympy maps to NumPy.
+# max, min, maximum and minimum are missing because sympy doesn't map them to NumPy
 FORMULA_FUNCTIONS: Final = frozenset(
     "abs arccos arccosh arcsin arcsinh arctan arctan2 arctanh ceil complex conj contains copy copysign cos cosh exp "
-    "expm1 floor fmod hypot imag isfinite isinf isnan log log10 log1p log2 max maximum min minimum nextafter ones_like "
+    "expm1 floor fmod hypot imag isfinite isinf isnan log log10 log1p log2 nextafter ones_like "
     "prod real round sign signbit sin sinh sqrt sum tan tanh trunc where "
     "acos acosh asin asinh atan atan2 atanh ln pow".split()
 )

@@ -3308,9 +3308,9 @@ class ChannelConversion(_ChannelConversionBase):
             conv_type = conv
 
             if conv_type == v4c.CONVERSION_TYPE_ALG:
-                self.formula = get_text_v4(self.formula_addr, stream, mapped=mapped, file_limit=file_limit).replace(
-                    "x", "X"
-                )
+                formula = get_text_v4(self.formula_addr, stream, mapped=mapped, file_limit=file_limit)
+                # only the variable, not the x in function names like exp
+                self.formula = re.sub(r"\bx(1?)\b", r"X\1", formula)
             else:
                 self.formula = ""
 
@@ -3915,7 +3915,8 @@ class ChannelConversion(_ChannelConversionBase):
                 X = new_values
                 INF = np.inf
                 NaN = np.nan
-                new_values = evaluate(self.formula.replace("X1", "X"))
+                # max and min reduce all samples to one value in numexpr
+                new_values = evaluate(re.sub(r"\b(max|min)\b", r"\1imum", self.formula.replace("X1", "X")))
             except:
                 formula = self.formula.replace("X1", "X")
                 if lambdify is not None and not is_plain_formula(formula, "X"):
