@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import math
+import re
 import typing
 from typing import Literal, overload
 
@@ -109,7 +110,7 @@ def conversion_transfer(
                         conversion = v3b.ChannelConversion(**v3_kwargs)
 
                     case v4c.CONVERSION_TYPE_ALG:
-                        formula = conversion.formula.replace("X", "X1")
+                        formula = re.sub(r"\bX1?\b", "X1", conversion.formula)
                         conversion = v3b.ChannelConversion(
                             formula=formula,
                             unit=unit,
