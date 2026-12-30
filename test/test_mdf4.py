@@ -2427,6 +2427,75 @@ class TestMDF4(unittest.TestCase):
         with MDF(path) as mdf:
             self.assertTrue(np.array_equal(mdf.get("sig").samples, samples))
 
+    def test_concatenate_changed_conversion(self) -> None:
+        def measurement(conversion: dict[str, Any] | None, invalid: list[bool] | None = None) -> MDF:
+            mdf = MDF()
+            mdf.append(
+                [
+                    Signal(
+                        np.array([0, 1, 2], dtype="u1"),
+                        np.arange(3.0),
+                        name="speed",
+                        conversion=dict(conversion) if conversion else None,
+                        invalidation_bits=invalid,
+                    ),
+                    Signal(np.arange(3.0), np.arange(3.0), name="other", conversion={"a": 5.0, "b": 0.0}),
+                ]
+            )
+            return mdf
+
+        states = {"val_0": 0, "text_0": b"off", "val_1": 1, "text_1": b"on", "val_2": 2, "text_2": b"fault"}
+        swapped = {**states, "text_0": b"on", "text_1": b"off"}
+
+        for first, second in (
+            ({"a": 0.5, "b": 0.0}, {"a": 0.1, "b": 0.0}),
+            ({"a": 0.5, "b": 0.0}, None),
+            (None, {"a": 0.5, "b": 0.0}),
+            (states, swapped),
+            (states, {"a": 0.5, "b": 0.0}),
+        ):
+            with (
+                self.subTest(first=first, second=second),
+                measurement(first) as mdf,
+                measurement(second) as later,
+                self.assertRaisesRegex(MdfException, "channel speed has another conversion"),
+            ):
+                MDF.concatenate([mdf, later])
+
+        # another conversion is fine as long as the physical values are the same
+        for first, second, invalid in (
+            ({"a": 0.5, "b": 1.0}, {"formula": "X * 0.5 + 1"}, None),
+            ({"a": 0.1, "b": -0.2}, {"a": 0.1 + 1e-16, "b": -0.2}, None),
+            (None, {"a": 1.0, "b": 0.0}, None),
+            (states, {**states, "val_3": 3, "text_3": b"new"}, None),
+            ({"a": 0.5, "b": 0.0}, {"a": 0.1, "b": 0.0}, [False, True, True]),
+        ):
+            with (
+                self.subTest(first=first, second=second),
+                measurement(first) as mdf,
+                measurement(second, invalid) as later,
+                MDF.concatenate([mdf, later]) as merged,
+            ):
+                expected = mdf.get("speed").samples.tolist()
+                self.assertEqual(merged.get("speed", ignore_invalidation_bits=True).samples.tolist(), expected * 2)
+
+    def test_concatenate_changed_conversion_with_other_channel_order(self) -> None:
+        timestamps = np.arange(3.0)
+        speed = Signal(np.arange(3), timestamps, name="speed", conversion={"a": 0.5, "b": 0.0})
+        other = Signal(np.arange(3), timestamps, name="other", conversion={"a": 3.0, "b": 0.0})
+        changed = Signal(np.arange(3), timestamps, name="other", conversion={"a": 4.0, "b": 0.0})
+
+        with MDF() as mdf, MDF() as later, MDF() as different:
+            mdf.append([speed, other])
+            later.append([other, speed])
+            different.append([changed, speed])
+
+            with MDF.concatenate([mdf, later]) as merged:
+                self.assertEqual(merged.get("speed").samples.tolist(), [0.0, 0.5, 1.0] * 2)
+                self.assertEqual(merged.get("other").samples.tolist(), [0.0, 3.0, 6.0] * 2)
+            with self.assertRaisesRegex(MdfException, "channel other has another conversion"):
+                MDF.concatenate([mdf, different])
+
     def test_concatenate_different_channel_names(self) -> None:
         t = np.arange(3, dtype="f8")
         with MDF() as first, MDF() as second:
