@@ -93,6 +93,21 @@ class InvalidationArray(np.ndarray[tuple[int], np.dtype[np.bool]]):
         self.origin: tuple[int, int] = getattr(obj, "origin", ORIGIN_UNKNOWN)
 
 
+def _encode_text(samples: NDArray[np.str_], encoding: str | None) -> tuple[NDArray[np.bytes_], str]:
+    """Encode text samples and return them with the encoding that was used."""
+    encodings = ["utf-8", "latin-1"]
+    if encoding is not None:
+        encodings.insert(0, encoding)
+
+    for _encoding in encodings:
+        try:
+            return encode(samples, _encoding), _encoding
+        except (UnicodeError, LookupError):
+            continue
+
+    return encode(samples, "utf-8", errors="ignore"), "utf-8"
+
+
 class Signal:  # noqa: PLW1641
     """The `Signal` represents a channel described by its samples and
     timestamps. It can perform arithmetic operations against other `Signal`
@@ -179,28 +194,19 @@ class Signal:  # noqa: PLW1641
             raise MdfException(message)
         else:
             self._samples: NDArray[Any]
-            if not isinstance(samples, np.ndarray):
-                samples = np.array(samples)
-                kind = samples.dtype.kind
-                if kind == "U":
-                    if encoding is None:
-                        encodings = ["utf-8", "latin-1"]
-                    else:
-                        encodings = [encoding, "utf-8", "latin-1"]
-                    for _encoding in encodings:
-                        try:
-                            self._samples = encode(samples, _encoding)
-                            break
-                        except:
-                            continue
-                    else:
-                        self._samples = encode(samples, encodings[0], errors="ignore")
-                elif kind == "O":
-                    self._samples = samples.astype(np.bytes_)
-                else:
-                    self._samples = samples
+            is_array = isinstance(samples, np.ndarray)
+            values: NDArray[Any] = samples if isinstance(samples, np.ndarray) else np.array(samples)
+
+            if values.dtype.kind == "O" and values.size and all(isinstance(value, str) for value in values.flat):
+                values = values.astype(np.str_)
+
+            if values.dtype.kind == "U":
+                # MDF stores encoded text, not the 4 bytes per character of a numpy text array
+                self._samples, encoding = _encode_text(values, encoding)
+            elif values.dtype.kind == "O" and not is_array:
+                self._samples = values.astype(np.bytes_)
             else:
-                self._samples = samples
+                self._samples = values
 
             self.timestamps: NDArray[Any]
             if not isinstance(timestamps, np.ndarray):

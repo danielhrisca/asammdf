@@ -199,6 +199,14 @@ class Kwargs(MdfCommonKwargs, total=False):
     process_bus_logging: bool
 
 
+_TEXT_ENCODINGS = {
+    v4c.DATA_TYPE_STRING_LATIN_1: "latin-1",
+    v4c.DATA_TYPE_STRING_UTF_8: "utf-8",
+    v4c.DATA_TYPE_STRING_UTF_16_LE: "utf-16-le",
+    v4c.DATA_TYPE_STRING_UTF_16_BE: "utf-16-be",
+}
+
+
 class MDF4(MDF_Common[Group]):
     r"""The `header` attribute is a `HeaderBlock`.
 
@@ -3861,6 +3869,9 @@ class MDF4(MDF_Common[Group]):
                     fields.append((signal, sig_size))
 
                 case _:
+                    if signal.dtype.kind == "U":
+                        signal = encode(signal, _TEXT_ENCODINGS.get(gp.channels[i].data_type, "utf-8"))
+
                     if self.compact_vlsd:
                         cur_offset = sum(blk.original_size for blk in gp.get_signal_data_blocks(i))
 

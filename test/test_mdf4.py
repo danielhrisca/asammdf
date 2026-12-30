@@ -2308,6 +2308,40 @@ class TestMDF4(unittest.TestCase):
 
         self.assertTrue((record == signal.samples).all())
 
+    def test_append_and_extend_numpy_text(self) -> None:
+        words = ["ready", "äöü", "", "off"]
+        timestamps = np.arange(4.0)
+
+        for encoding in (None, "utf-8", "latin-1", "utf-16-le", "utf-16-be"):
+            for compact in (True, False):
+                for dtype in ("U", object):
+                    with self.subTest(encoding=encoding, compact=compact, dtype=dtype), MDF() as mdf:
+                        assert isinstance(mdf._mdf, MDF4)
+                        mdf._mdf.compact_vlsd = compact
+                        signal = Signal(np.array(words, dtype=dtype), timestamps, name="state", encoding=encoding)
+                        mdf.append([signal])
+                        mdf.extend(0, [(timestamps + 4, None), (np.array([*words[1:], "a longer text"]), None)])
+
+                        state = mdf.get("state")
+                        assert state.encoding is not None
+                        # numpy drops the trailing zero byte of a UTF-16-LE sample
+                        values = [
+                            value + b"\0" * (len(value) % 2 * ("16" in state.encoding)) for value in state.samples
+                        ]
+                        text = [value.decode(state.encoding) for value in values]
+
+                        self.assertEqual(state.encoding, encoding or "utf-8")
+                        self.assertEqual(text, [*words, *words[1:], "a longer text"])
+
+    def test_append_text_outside_of_the_given_encoding(self) -> None:
+        for samples in (["日本", "x"], np.array(["日本", "x"])):
+            with self.subTest(type=type(samples)), MDF() as mdf:
+                mdf.append([Signal(samples, [0.0, 1.0], name="state", encoding="latin-1")])
+                state = mdf.get("state")
+
+                self.assertEqual(state.encoding, "utf-8")
+                self.assertEqual(state.samples.tolist(), ["日本".encode(), b"x"])
+
     @unittest.skipIf(importlib.util.find_spec("pyarrow") is None, "pyarrow is not installed")
     def test_append_dataframe_text_columns_with_missing_value(self) -> None:
         df = DataFrame(
