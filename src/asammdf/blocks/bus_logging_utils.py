@@ -50,7 +50,8 @@ def defined_j1939_bit_count(signal: Signal) -> int:
 
 def apply_conversion(vals: NDArray[Any], signal: Signal, ignore_value2text_conversion: bool) -> NDArray[Any]:
     # without the texts of the value table the samples still need the factor and the offset
-    return get_conversion(signal, with_texts=not ignore_value2text_conversion).convert(vals)
+    converted: NDArray[Any] = get_conversion(signal, with_texts=not ignore_value2text_conversion).convert(vals)
+    return converted
 
 
 def extract_signal(

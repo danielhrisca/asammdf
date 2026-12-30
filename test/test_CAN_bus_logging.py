@@ -8,7 +8,7 @@ import urllib
 import urllib.request
 from zipfile import ZipFile
 
-from canmatrix import Signal as CanSignal
+from canmatrix.Signal import Signal as CanSignal
 import numpy as np
 
 from asammdf import MDF, Signal
