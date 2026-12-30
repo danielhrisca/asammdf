@@ -3779,6 +3779,8 @@ class MDF4(MDF_Common[Group]):
 
         invalidation_bytes_nr = gp.channel_group.invalidation_bytes_nr
         signal_types = typing.cast(list[tuple[int, int]], gp.signal_types)
+        # the members of structures and the axes of arrays are channels too, but not signals
+        text_channels = (channel for channel in gp.channels if channel.channel_type == v4c.CHANNEL_TYPE_VLSD)
         for i, ((signal, invalidation_bits), (sig_type, sig_size)) in enumerate(
             zip(signals, signal_types, strict=False)
         ):
@@ -3860,14 +3862,15 @@ class MDF4(MDF_Common[Group]):
 
                     fields.append((signal, sig_size))
 
-                case _:
+                case v4c.SIGNAL_TYPE_STRING:
+                    text_channel = next(text_channels)
                     if self.compact_vlsd:
-                        cur_offset = sum(blk.original_size for blk in gp.get_signal_data_blocks(i))
+                        cur_offset = sum(blk.original_size for blk in gp.get_signal_data_blocks(text_channel.index))
 
                         pairs: list[bytes] = []
                         offsets: list[int] = []
                         off = 0
-                        if gp.channels[i].data_type == v4c.DATA_TYPE_STRING_UTF_16_LE:
+                        if text_channel.data_type == v4c.DATA_TYPE_STRING_UTF_16_LE:
                             for elem in signal:
                                 offsets.append(off)
                                 size = len(elem)
@@ -3896,9 +3899,9 @@ class MDF4(MDF_Common[Group]):
                                 original_size=data_size,
                                 location=v4c.LOCATION_TEMPORARY_FILE,
                             )
-                            if gp.channels[i].signal_data is None:
-                                gp.channels[i].signal_data = []
-                            signal_data = typing.cast(list[list[SignalDataBlockInfo] | None], gp.channels[i].signal_data)
+                            if text_channel.signal_data is None:
+                                text_channel.signal_data = []
+                            signal_data = typing.cast(list[list[SignalDataBlockInfo] | None], text_channel.signal_data)
                             signal_data.append(info)
                             write(b"".join(pairs))
 
@@ -3908,7 +3911,7 @@ class MDF4(MDF_Common[Group]):
                         fields.append((offsets_arr, 8))
 
                     else:
-                        cur_offset = sum(blk.original_size for blk in gp.get_signal_data_blocks(i))
+                        cur_offset = sum(blk.original_size for blk in gp.get_signal_data_blocks(text_channel.index))
 
                         offsets_arr = arange(len(signal), dtype=uint64) * (signal.itemsize + 4)
 
@@ -3928,9 +3931,9 @@ class MDF4(MDF_Common[Group]):
                                 original_size=block_size,
                                 location=v4c.LOCATION_TEMPORARY_FILE,
                             )
-                            if gp.channels[i].signal_data is None:
-                                gp.channels[i].signal_data = []
-                            signal_data = typing.cast(list[list[SignalDataBlockInfo] | None], gp.channels[i].signal_data)
+                            if text_channel.signal_data is None:
+                                text_channel.signal_data = []
+                            signal_data = typing.cast(list[list[SignalDataBlockInfo] | None], text_channel.signal_data)
                             signal_data.append(info)
                             values_arr.tofile(stream)
 

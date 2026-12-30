@@ -1922,6 +1922,22 @@ class TestMDF4(unittest.TestCase):
                         saved.get("plain").samples, np.array([1, 3], dtype=np.int16), strict=True
                     )
 
+    def test_extend_text_after_structure(self) -> None:
+        t = np.arange(2.0)
+        record = np.array([(1, 2), (3, 4)], dtype=[("a", "u1"), ("b", "<u2")])
+        old, new = np.array([b"ab", b"cd"]), np.array([b"uv", b"wx"])
+        curve = np.zeros(2, dtype=[("curve", "<f4", (3,)), ("axis", "<f4", (3,))])
+        for name, samples in (("structure", record), ("curve", curve), ("virtual", np.arange(2, dtype="u8"))):
+            flags = Signal.Flags.virtual if name == "virtual" else Signal.Flags.no_flags
+            for compact in (False, True):
+                mdf = MDF(version="4.10", compact_vlsd=compact)  # type: ignore[call-arg]
+                with self.subTest(first=name, compact_vlsd=compact), mdf:
+                    mdf.append(
+                        [Signal(samples, t, name=name, flags=flags), Signal(old, t, name="text", encoding="utf-8")]
+                    )
+                    mdf.extend(0, [(t + 2, None), (samples, None), (new, None)])
+                    np.testing.assert_array_equal(mdf.get("text").samples, [*old, *new])
+
     def test_nested_structure_save(self) -> None:
         t = np.arange(3, dtype="<f8")
         raw = np.array([0, 1, 2], dtype=np.uint8)
