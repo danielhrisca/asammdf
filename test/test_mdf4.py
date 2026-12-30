@@ -1884,6 +1884,20 @@ class TestMDF4(unittest.TestCase):
             self.assertEqual(df["frame.b"].tolist(), [1, 2, 3])
             self.assertEqual(df["frame.frame.a"].tolist(), [10, 20, 30])
 
+    def test_byte_array_member_of_copied_structure(self) -> None:
+        t = np.arange(3, dtype="<f8")
+        data = np.arange(24, dtype="u1").reshape(3, 8)
+        record = np.zeros(3, dtype=[("frame.id", "<u4"), ("frame.data", "u1", (8,))])
+        record["frame.data"] = data
+
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(record, t, name="frame"))
+            for copy in (mdf.cut(), mdf.convert("4.11"), mdf.filter(["frame"]), MDF.concatenate([mdf, mdf])):
+                with self.subTest(copy=copy), copy:
+                    member = copy.get("frame.data")
+                    np.testing.assert_array_equal(member.samples[:3], data, strict=True)
+                    self.assertEqual(copy.groups[0].channels[3].data_type, v4c.DATA_TYPE_BYTEARRAY)
+
     def test_extend_structure_invalidation_bits(self) -> None:
         # append gives the structure and each member a bit, extend gets one mask per signal
         t = np.arange(4, dtype="<f8")
