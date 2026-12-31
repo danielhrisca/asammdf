@@ -2817,18 +2817,20 @@ class MDF:
         self._mdf._raise_on_multiple_occurrences = False
 
         names_map = {}
-        for item in channels:
-            name: str | None
-            if isinstance(item, str):
-                entry = self._mdf._validate_channel_selection(item)
-                name = item
-            else:
-                if name := item[0]:
-                    entry = self._mdf._validate_channel_selection(*item)
+        try:
+            for item in channels:
+                name: str | None
+                if isinstance(item, str):
+                    entry = self._mdf._validate_channel_selection(item)
+                    name = item
                 else:
-                    continue
-            names_map[entry] = name
-        self._mdf._raise_on_multiple_occurrences = _raise_on_multiple_occurrences
+                    if name := item[0]:
+                        entry = self._mdf._validate_channel_selection(*item)
+                    else:
+                        continue
+                names_map[entry] = name
+        finally:
+            self._mdf._raise_on_multiple_occurrences = _raise_on_multiple_occurrences
 
         # group channels by group index
         gps = self.included_channels(channels=channels)
