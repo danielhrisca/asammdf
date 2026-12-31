@@ -11,7 +11,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-22.04, macos-latest]
+        # pin windows-2022 because windows-latest now ships VS 2026 without nmake on PATH
+        os: [windows-2022, ubuntu-22.04, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
       fail-fast: false
 

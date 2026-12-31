@@ -8,7 +8,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # pin windows-2022 because windows-latest now ships VS 2026 without nmake on PATH
+        os: [ubuntu-latest, macos-latest, windows-2022]
         python-version: ["3.12"]
 
     steps:
