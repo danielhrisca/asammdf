@@ -1104,7 +1104,7 @@ class MDF4(MDF_Common[Group]):
                                 raise RuntimeError("'_file' is None")
                             stream = self._file
 
-                        if current_offset + original_size < start_offset:
+                        if current_offset + original_size <= start_offset:
                             current_offset += original_size
                             continue
 
@@ -6568,7 +6568,19 @@ class MDF4(MDF_Common[Group]):
     def _mapped_vlsd_max_size(self, blocks: list[SignalDataBlockInfo], offsets: NDArray[np.uint64]) -> int | None:
         """Read only the four-byte lengths in mapped, uncompressed signal data."""
         stream = self._file
-        if not isinstance(stream, mmap.mmap) or any(
+        if not isinstance(stream, mmap.mmap) or not blocks or blocks[0].block_type:
+            return None
+
+        # A dense block that fits in one batch is faster to scan in C.
+        if len(blocks) == 1:
+            size = blocks[0].original_size
+            if len(offsets) and size <= (1 << 22) and size // len(offsets) <= 64:
+                return None
+        elif len(offsets) * mmap.PAGESIZE > sum(b.original_size for b in blocks):
+            # Scanning individual lengths would still touch most pages.
+            return None
+
+        if any(
             block.block_type
             or block.location != v4c.LOCATION_ORIGINAL_FILE
             or block.compressed_size != block.original_size
@@ -6578,11 +6590,6 @@ class MDF4(MDF_Common[Group]):
         ):
             return None
 
-        # For densely packed samples a lookup per block still touches most pages.
-        # Keep the batched scan for those block lists.
-        if len(blocks) > 1 and len(offsets) * mmap.PAGESIZE > sum(b.original_size for b in blocks):
-            return None
-
         maximum = position = 0
         tail = b""
         for block in blocks:
@@ -6590,8 +6597,24 @@ class MDF4(MDF_Common[Group]):
                 break
             address, size = block.address, block.original_size
             end = position + size
-            # A length can span two or more SD blocks. Keep at most three bytes.
-            if offsets[0] < end:
+            first = int(offsets[0])
+            if first >= end:
+                position = end
+                continue
+
+            # A few complete prefixes are cheaper to read directly than to gather with NumPy.
+            if position <= first <= end - 4 and (len(offsets) <= 8 or offsets[8] >= end - 3):
+                count = 0
+                for offset in offsets:
+                    start = int(offset)
+                    if start > end - 4:
+                        break
+                    (length,) = UINT32_uf(stream, address + start - position)
+                    maximum = max(maximum, length)
+                    count += 1
+                offsets = offsets[count:]
+            else:
+                # A length can span two or more SD blocks. Keep at most three bytes.
                 count = int(np.searchsorted(offsets, np.uint64(max(end - 3, 0))))
                 cross = int(np.searchsorted(offsets[:count], np.uint64(position)))
                 if cross:

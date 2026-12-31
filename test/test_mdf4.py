@@ -4,6 +4,7 @@ import csv
 from datetime import timedelta
 import importlib.util
 from io import BytesIO
+import mmap
 import os
 from pathlib import Path
 import struct
@@ -1120,6 +1121,49 @@ class TestMDF4(unittest.TestCase):
             signal = mdf.get("frames", record_offset=1, record_count=2)
             np.testing.assert_array_equal(signal.samples, frames[1:3], strict=True)
             np.testing.assert_array_equal(signal.timestamps, [1.0, 2.0])
+
+    def test_partial_read_at_vlsd_block_start(self) -> None:
+        # Two complete length fields per SD block. The longest sample is
+        # outside the window, which starts at the fourth block.
+        stride = max(mmap.PAGESIZE, 16384)
+        frames = np.array([b"A" * (stride + 1), b"B" * (stride - 9)] + [b"C" * (stride - 4)] * 10)
+        with MDF(version="4.10", compact_vlsd=True) as mdf:  # type: ignore[call-arg]
+            mdf.append(Signal(frames, np.arange(len(frames), dtype=np.float64), name="frames", encoding="latin-1"))
+            mdf.configure(write_fragment_size=2 * stride)
+            path = mdf.save(Path(self.tempdir.name) / "vlsd_aligned.mf4", overwrite=True)
+
+        reads: list[int | None] = []
+
+        class RecordingMap(mmap.mmap):
+            def read(self, n: int | None = None, /) -> bytes:
+                reads.append(n)
+                return super().read(n)
+
+        with patch.object(mmap, "mmap", RecordingMap), MDF(path) as mdf:
+            reads.clear()
+            with patch("asammdf.blocks.mdf_v4.np.searchsorted", wraps=np.searchsorted) as lookup:
+                signal = mdf.get("frames", record_offset=6, record_count=1)
+            np.testing.assert_array_equal(signal.samples, frames[6:7], strict=True)
+            np.testing.assert_array_equal(signal.timestamps, [6.0])
+            self.assertNotIn(2 * stride, reads)
+            self.assertLess(lookup.call_count, 6)
+
+    def test_partial_read_of_dense_vlsd_text(self) -> None:
+        # A dense block that fits in one batch can use the native length scan.
+        frames = np.array([b"abc", b"d", b"ef"] * 1024 + [b"longest"])
+        with MDF(version="4.10", compact_vlsd=True) as mdf:  # type: ignore[call-arg]
+            mdf.append(Signal(frames, np.arange(len(frames), dtype=np.float64), name="frames", encoding="latin-1"))
+            mdf.configure(write_fragment_size=0)
+            path = mdf.save(Path(self.tempdir.name) / "vlsd_dense.mf4", overwrite=True)
+
+        with (
+            MDF(path) as mdf,
+            patch("asammdf.blocks.mdf_v4.get_vlsd_max_sample_size", wraps=cutils.get_vlsd_max_sample_size) as scan,
+        ):
+            signal = mdf.get("frames", record_offset=1, record_count=2)
+            np.testing.assert_array_equal(signal.samples, frames[1:3], strict=True)
+            np.testing.assert_array_equal(signal.timestamps, [1.0, 2.0])
+            scan.assert_called_once()
 
     def test_open_sync_channel_linked_to_attachment(self) -> None:
         # the data link of a sync channel points to the attachment, not to signal data
