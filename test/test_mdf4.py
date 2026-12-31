@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 import csv
 from datetime import timedelta
 import importlib.util
@@ -9,7 +9,7 @@ from pathlib import Path
 import struct
 import tempfile
 import tracemalloc
-from typing import Any
+from typing import Any, cast
 import unittest
 from unittest.mock import patch
 
@@ -87,6 +87,127 @@ class TestMDF4(unittest.TestCase):
                             self.assertIsNone(signal.invalidation_bits)
                         else:
                             np.testing.assert_array_equal(signal.invalidation_bits, invalid, strict=True)
+
+    def test_partial_get_skips_unrelated_blocks(self) -> None:
+        inspected: list[Any] = []
+
+        class Blocks(list[Any]):
+            def __iter__(self) -> Iterator[Any]:
+                for item in super().__iter__():
+                    inspected.append(item)
+                    yield item
+
+            def __getitem__(self, index: Any) -> Any:
+                item = super().__getitem__(index)
+                inspected.append(item)
+                return item
+
+        samples = np.arange(100, dtype=np.float64)
+        timestamps = samples * 0.25
+        with MDF(version="4.10") as out:
+            out.append(Signal(samples, timestamps, name="value"))
+            out.configure(write_fragment_size=128)  # eight records per block
+            path = out.save(Path(self.tempdir.name) / "indexed.mf4", overwrite=True)
+
+        with MDF(path) as mdf:
+            group = mdf.groups[0]
+            group.data_blocks = Blocks(group.data_blocks)
+            self.assertEqual(len(group.data_blocks), 13)
+            mdf.get("value", record_offset=12, record_count=3)
+            for start, count in ((88, 8), (87, 4), (97, 8), (100, 1), (102, 3)):
+                with self.subTest(start=start, count=count):
+                    inspected.clear()
+                    result = mdf.get("value", record_offset=start, record_count=count)
+                    np.testing.assert_array_equal(result.samples, samples[start : start + count], strict=True)
+                    np.testing.assert_array_equal(result.timestamps, timestamps[start : start + count], strict=True)
+                    self.assertLessEqual(len(inspected), 2)
+            self.assertEqual(mdf._mdf._disk_cache.size, 0)
+            np.testing.assert_array_equal(mdf.get("value").samples, samples, strict=True)
+
+    def test_partial_get_native_blocks(self) -> None:
+        samples = np.arange(100, dtype=np.float64)
+        timestamps = samples * 0.25
+        for compression in (0, 1, 2):
+            with MDF(version="4.10") as out:
+                out.append(Signal(samples, timestamps, name="value"))
+                out.configure(write_fragment_size=128)
+                path = out.save(Path(self.tempdir.name) / "native_window.mf4", compression=compression, overwrite=True)
+
+            with (
+                MDF(path) as mdf,
+                patch("asammdf.blocks.mdf_v4.validate_blocks", return_value=True),
+                patch(
+                    "asammdf.blocks.mdf_v4.get_channel_raw_bytes_complete",
+                    wraps=cutils.get_channel_raw_bytes_complete,
+                ) as read,
+            ):
+                for start, count, cycles in ((0, 3, 8), (88, 8, 8), (87, 4, 16), (97, 8, 4)):
+                    with self.subTest(compression=compression, start=start, count=count):
+                        result = mdf.get("value", record_offset=start, record_count=count)
+                        np.testing.assert_array_equal(result.samples, samples[start : start + count], strict=True)
+                        np.testing.assert_array_equal(result.timestamps, timestamps[start : start + count], strict=True)
+                        self.assertEqual(read.call_args.args[3], cycles)
+                        values, _ = mdf.get("value", record_offset=start, record_count=count, samples_only=True)
+                        np.testing.assert_array_equal(values, result.samples, strict=True)
+                        self.assertEqual(read.call_args.args[3], cycles)
+                tail = mdf.get("value", record_offset=97)
+                np.testing.assert_array_equal(tail.samples, samples[97:], strict=True)
+                self.assertEqual(read.call_args.args[3], 4)
+                np.testing.assert_array_equal(mdf.get("value").samples, samples, strict=True)
+
+    def test_partial_get_native_mask_outside_window(self) -> None:
+        samples = np.arange(32, dtype=np.float64)
+        invalid = samples == 30
+        with MDF(version="4.10") as out:
+            out.append(Signal(samples, samples, name="masked", invalidation_bits=invalid))
+            out.configure(write_fragment_size=136)
+            path = out.save(Path(self.tempdir.name) / "native_mask.mf4", overwrite=True)
+
+        with MDF(path) as mdf, patch("asammdf.blocks.mdf_v4.validate_blocks", return_value=True):
+            result = mdf.get("masked", record_offset=1, record_count=2, ignore_invalidation_bits=True)
+            np.testing.assert_array_equal(result.invalidation_bits, invalid[1:3], strict=True)
+            np.testing.assert_array_equal(result.samples, samples[1:3], strict=True)
+
+    def test_partial_get_after_extending_and_shortening(self) -> None:
+        samples = np.arange(24, dtype=np.float64)
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(samples[:8], samples[:8], name="value"))
+            for start in (8, 16):
+                part = samples[start : start + 8]
+                mdf.extend(0, [(part, None), (part, None)])
+                values = mdf.get("value", record_offset=start + 2, record_count=4)
+                np.testing.assert_array_equal(values.samples, part[2:6], strict=True)
+
+            mdf.groups[0].adjust_cycles(12)  # type: ignore[no-untyped-call]
+            values = mdf.get("value", record_offset=11, record_count=6)
+            np.testing.assert_array_equal(values.samples, samples[11:12], strict=True)
+
+    def test_partial_get_numpy_indices(self) -> None:
+        # The file address can exceed the range of the index dtype even when
+        # the requested record numbers and byte counts fit in it.
+        samples = np.arange(5000, dtype=np.float64)
+        with MDF(version="4.10") as out:
+            out.append(Signal(samples, samples, name="value"))
+            path = out.save(Path(self.tempdir.name) / "numpy_indices.mf4", overwrite=True)
+
+        with MDF(path) as mdf:
+            group = mdf.groups[0]
+            record_size = 2 * samples.itemsize  # float64 timestamps and values
+            near_limit = (65536 - group.data_blocks[0].address) // record_size - 3
+            for start, count in (
+                (cast(int, np.uint8(1)), 2),
+                (1, cast(int, np.uint8(2))),
+                (near_limit, cast(int, np.uint16(500))),
+            ):
+                with self.subTest(start=repr(start), count=repr(count)):
+                    expected = samples[int(start) : int(start) + int(count)]
+                    signal = mdf.get("value", record_offset=start, record_count=count)
+                    np.testing.assert_array_equal(signal.samples, expected, strict=True)
+                    np.testing.assert_array_equal(signal.timestamps, expected, strict=True)
+                    master = mdf.get_master(0, record_offset=start, record_count=count)
+                    np.testing.assert_array_equal(master, expected, strict=True)
+                    selected = mdf.select(["value"], record_offset=start, record_count=count)
+                    np.testing.assert_array_equal(selected[0].samples, expected, strict=True)
 
     def test_large_group_options(self) -> None:
         timestamps = np.arange(10, dtype=np.float64)

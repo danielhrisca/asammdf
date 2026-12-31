@@ -55,6 +55,7 @@ _ST = TypeVar("_ST", list[int], list[int] | list[tuple[int, int]] | np.dtype[Any
 class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
     __slots__ = (
         "_channel_dependencies",
+        "_data_block_offsets",
         "_data_blocks",
         "_version",
         "channel_group",
@@ -86,6 +87,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         self.trigger: v3b.TriggerBlock | None = None
         self.sorted: bool
         self.string_dtypes: list[np.dtype[np.bytes_]] = []
+        self._data_block_offsets: tuple[int, list[int] | None] = (0, None)
         self._data_blocks: list[DataBlockInfo] | Iterator[DataBlockInfo] | tuple[DataBlockInfo] | Exception = []
         self.signal_invalidation_bits_nr: dict[int, int] = {}
         self.signal_types: _ST = []
@@ -112,6 +114,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
 
         if cycles < current_cycles:
 
+            self._data_block_offsets = (0, None)
             channel_group.cycles_nr = cycles
             delta = record_size * (current_cycles - cycles)
             inval_delta = invalidation_size * (current_cycles - cycles)
@@ -179,6 +182,22 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
     @data_blocks.setter
     def data_blocks(self, info: list[DataBlockInfo] | Iterator[DataBlockInfo] | tuple[DataBlockInfo]) -> None:
         self._data_blocks = info
+        self._data_block_offsets = (0, None)
+
+    def data_block_offsets(self) -> list[int] | None:
+        """Byte offsets in the uncompressed group, including the end of the last block."""
+        blocks = self.data_blocks
+        # extend() appends to the list. Replacing or shortening the group clears the index.
+        count, offsets = self._data_block_offsets
+        if count != len(blocks):
+            offsets = [0]
+            for block in blocks:
+                if block.block_limit is not None or block.original_size < 0:
+                    offsets = None
+                    break
+                offsets.append(offsets[-1] + block.original_size)
+            self._data_block_offsets = len(blocks), offsets
+        return offsets
 
     @property
     def channel_dependencies(self):
@@ -198,6 +217,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         return hasattr(self, item)
 
     def clear(self) -> None:
+        self._data_block_offsets = (0, None)
         if isinstance(self._data_blocks, list):
             self._data_blocks.clear()
         else:

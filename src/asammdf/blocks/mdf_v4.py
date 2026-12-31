@@ -12,6 +12,7 @@ import logging
 from math import ceil, floor, prod
 from mimetypes import guess_type
 import mmap
+import operator
 import os
 from pathlib import Path
 import shutil
@@ -1190,6 +1191,12 @@ class MDF4(MDF_Common[Group]):
             samples_size = channel_group.samples_byte_nr + channel_group.invalidation_bytes_nr
             invalidation_size = channel_group.invalidation_bytes_nr
 
+        mapped_window = False
+        if record_count is not None and 0 < record_count < channel_group.cycles_nr and not rm:
+            # NumPy integer arithmetic can wrap a file address even when the window is small.
+            record_offset = operator.index(record_offset)
+            record_count = operator.index(record_count)
+            mapped_window = True
         record_offset *= samples_size
 
         finished = False
@@ -1242,7 +1249,7 @@ class MDF4(MDF_Common[Group]):
             master_only = len(group.channels) == 1 and group.channels[0].channel_type == v4c.CHANNEL_TYPE_MASTER
             buffer = bytearray(split_size if master_only else 0)
             buffer_view = memoryview(buffer)
-            block = b""
+            block: bytes | memoryview[int] = b""
 
             invalidation_split_size = int(invalidation_split_size)
 
@@ -1252,7 +1259,16 @@ class MDF4(MDF_Common[Group]):
             cur_invalidation_size = 0
             invalidation_data: list[bytes] = []
 
-            for info in group.data_blocks:
+            blocks = group.data_blocks
+            first = 0
+            if record_offset > 0 and not rm and len(blocks) > 1:
+                offsets = group.data_block_offsets()
+                if offsets is not None:
+                    first = bisect.bisect_right(offsets, record_offset) - 1
+                    offset = offsets[first]
+
+            for block_index in range(first, len(blocks)):
+                info = blocks[block_index]
                 (
                     address,
                     original_size,
@@ -1292,7 +1308,23 @@ class MDF4(MDF_Common[Group]):
                             invalidation_offset += typing.cast(int, invalidation_info.original_size)
                     continue
 
-                new_data, original_size = self._disk_cache.get(stream, info)
+                new_data: bytes | memoryview[int]
+                if (
+                    mapped_window
+                    and record_count is not None
+                    and block_type == v4c.DT_BLOCK
+                    and block_limit is None
+                    and isinstance(stream, mmap.mmap)
+                    and compressed_size == original_size
+                    and 0 <= address <= len(stream) - original_size
+                ):
+                    # Copy only the requested bytes from the mapping, not a whole block into the disk cache.
+                    skip = max(record_offset - offset, 0)
+                    offset += skip
+                    original_size = min(original_size - skip, record_count - cur_size)
+                    new_data = stream[address + skip : address + skip + original_size]
+                else:
+                    new_data, original_size = self._disk_cache.get(stream, info)
 
                 if len(new_data) > split_size - cur_size:
                     new_data = memoryview(new_data)
@@ -4752,12 +4784,23 @@ class MDF4(MDF_Common[Group]):
                 elif grp.data_location == v4c.LOCATION_TEMPORARY_FILE:
                     file_name = self._tempfile.name
 
+                offsets = None
+                if (
+                    data is None
+                    and file_name
+                    and (record_offset or record_count is not None)
+                    and record_size
+                    and not grp.uses_ld
+                    and len(blocks) > 1
+                ):
+                    offsets = grp.data_block_offsets()
+
                 if (
                     data is None
                     and not raster
                     # the native reader opens the file by name
                     and os.path.isabs(file_name)
-                    and validate_blocks(blocks, record_size, file_limit)
+                    and validate_blocks(blocks, record_size, file_limit, offsets[-1] if offsets is not None else None)
                     and not self._from_filelike
                     and not channel.signal_data
                     and channel.record_info is not NoRecordInfo
@@ -4804,6 +4847,28 @@ class MDF4(MDF_Common[Group]):
                     )
                     channels.append(channel)
                     info_rec.append(info)
+
+                    # Add in Python integers before choosing a block interval.
+                    record_offset = operator.index(record_offset)
+                    stop_record = None if record_count is None else record_offset + operator.index(record_count)
+                    selected = slice(record_offset, stop_record)
+                    # The native reader takes whole blocks. Keep the full read for conversions of the
+                    # master and for masks (an all-valid window can be part of a group with invalid records).
+                    if (
+                        offsets is not None
+                        and (record_count is None or 0 < record_count < cycles_nr)
+                        and 0 <= record_offset < cycles_nr
+                        and not grp.channel_group.invalidation_bytes_nr
+                        and (not master_is_required or master_channel.conversion is None)
+                        and offsets[-1] == cycles_nr * record_size
+                    ):
+                        start, stop, _ = selected.indices(cycles_nr)
+                        first = bisect.bisect_right(offsets, start * record_size) - 1
+                        last = bisect.bisect_left(offsets, stop * record_size)
+                        blocks = blocks[first:last]
+                        cycles_nr = sum(block.original_size for block in blocks) // record_size
+                        skipped = offsets[first] // record_size
+                        selected = slice(start - skipped, stop - skipped)
 
                     raw_and_invalidation = get_channel_raw_bytes_complete(
                         blocks,
@@ -4872,7 +4937,6 @@ class MDF4(MDF_Common[Group]):
                         samples = array(samples, dtype=bool)
 
                     # timestamps is None for samples_only
-                    selected = slice(record_offset, None if record_count is None else record_offset + record_count)
                     samples = samples[selected]
                     if timestamps is not None:
                         timestamps = timestamps[selected]
@@ -6986,11 +7050,6 @@ class MDF4(MDF_Common[Group]):
         time_ch_nr = self.masters_db.get(index, None)
         record_size = group.record_size()
 
-        if record_count is not None:
-            cycles_nr = record_count
-        else:
-            cycles_nr = group.cycles()
-
         fragment = data
         if fragment:
             data_bytes, offset, _, invalidation_bytes = (
@@ -7003,6 +7062,7 @@ class MDF4(MDF_Common[Group]):
             record_offset = fragment.record_offset
             record_count = fragment.record_count
         else:
+            cycles_nr = record_count if record_count is not None else group.cycles()
             offset = 0
 
         t: NDArray[Any]
