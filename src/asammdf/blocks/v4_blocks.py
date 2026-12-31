@@ -7117,6 +7117,9 @@ class _ListDataBase:
 class ListDataKwargs(BlockKwargs, total=False):
     data_block_nr: int
     flags: int
+    flags_ext: int
+    zip_info: int
+    zip_info_inval: int
     data_block_len: int
     file_limit: float
 

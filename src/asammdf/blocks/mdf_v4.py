@@ -8794,7 +8794,7 @@ class MDF4(MDF_Common[Group]):
                                 for i, addr in enumerate(di_addr):
                                     ld_kwargs[f"invalidation_bits_addr_{i}"] = addr  # type: ignore[literal-required]
 
-                            if self.version >= "4.30":
+                            if self.version >= "4.30" and compression:
                                 ld_kwargs["zip_info"] = zip_type
                                 ld_kwargs["zip_info_inval"] = zip_type
                                 ld_kwargs["flags"] |= v4c.FLAG_LD_ZIP_INFO_VALID

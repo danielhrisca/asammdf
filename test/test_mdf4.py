@@ -2536,6 +2536,31 @@ class TestMDF4(unittest.TestCase):
                 masks.append(mask)
             np.testing.assert_array_equal(np.frombuffer(b"".join(masks), dtype=bool), invalid[1:])
 
+    def test_columnar_zip_info(self) -> None:
+        t = np.arange(17, dtype=np.float64)
+        invalid = t % 5 == 2
+        for compression in (v4c.CompressionAlgorithm.NO_COMPRESSION, v4c.CompressionAlgorithm.TRANSPOSED_DEFLATE):
+            with self.subTest(compression=compression):
+                with MDF(version="4.30", columnar_storage=True) as mdf:  # type: ignore[call-arg]
+                    mdf.append(Signal(t * 2, t, name="x", invalidation_bits=invalid))
+                    mdf.configure(write_fragment_size=36)
+                    path = mdf.save(
+                        Path(self.tempdir.name) / "columnar_zip.mf4", compression=compression, overwrite=True
+                    )
+
+                with MDF(path) as mdf:
+                    reader = mdf._mdf
+                    assert isinstance(reader, MDF4)
+                    group = reader.groups[mdf.whereis("x")[0][0]]
+                    assert reader._file is not None
+                    ld = v4b.ListData(address=group.data_group.data_block_addr, stream=reader._file)
+                    self.assertGreater(ld.data_block_nr, 1)
+                    self.assertEqual(bool(ld.flags & v4c.FLAG_LD_ZIP_INFO_VALID), bool(compression))
+                    sig = mdf.get("x", record_offset=3, record_count=7, ignore_invalidation_bits=True)
+                    np.testing.assert_array_equal(sig.samples, t[3:10] * 2)
+                    np.testing.assert_array_equal(sig.timestamps, t[3:10])
+                    np.testing.assert_array_equal(sig.invalidation_bits, invalid[3:10])
+
     def test_columnar_master_writeable(self) -> None:
         t = np.arange(500, dtype="f8") * 0.01
         with MDF(version="4.20", columnar_storage=True) as mdf:  # type: ignore[call-arg]
