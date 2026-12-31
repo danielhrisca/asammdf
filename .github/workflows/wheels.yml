@@ -8,7 +8,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-14, macos-latest, windows-latest]
+        # pin runner images: ubuntu-latest moved to 26.04 (no libxml2 package),
+        # windows-latest moved to VS 2026 (nmake not available by default) and
+        # macos-14 is no longer available
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-latest, windows-2022]
       fail-fast: false
 
     steps:
@@ -42,7 +45,7 @@ jobs:
 
   build_sdist:
     name: Build source distribution
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
