@@ -2561,6 +2561,26 @@ class TestMDF4(unittest.TestCase):
                     np.testing.assert_array_equal(sig.timestamps, t[3:10])
                     np.testing.assert_array_equal(sig.invalidation_bits, invalid[3:10])
 
+    def test_unsigned_window_across_groups(self) -> None:
+        t = np.arange(333, dtype=np.float64)
+        start = cast(int, np.uint8(250))
+        count = cast(int, np.uint8(10))
+        for columnar in (False, True):
+            with self.subTest(columnar=columnar):
+                with MDF(version="4.20", columnar_storage=columnar) as mdf:  # type: ignore[call-arg]
+                    mdf.append(Signal(t, t, name="a"))
+                    mdf.append(Signal(t[:90], t[:90], name="b"))
+                    path = mdf.save(Path(self.tempdir.name) / "unsigned_window.mf4", overwrite=True)
+
+                with MDF(path) as mdf, np.errstate(over="raise"):
+                    sig = mdf.get("a", record_offset=start, record_count=count)
+                    np.testing.assert_array_equal(sig.samples, t[250:260])
+                    a, b = mdf.select(["a", "b"], record_offset=start, record_count=count)
+                    np.testing.assert_array_equal(a.samples, t[250:260])
+                    np.testing.assert_array_equal(a.timestamps, t[250:260])
+                    self.assertEqual(len(b.samples), 0)
+                    self.assertEqual(len(b.timestamps), 0)
+
     def test_columnar_master_writeable(self) -> None:
         t = np.arange(500, dtype="f8") * 0.01
         with MDF(version="4.20", columnar_storage=True) as mdf:  # type: ignore[call-arg]

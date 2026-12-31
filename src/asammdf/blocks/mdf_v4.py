@@ -1181,11 +1181,12 @@ class MDF4(MDF_Common[Group]):
         read = stream.read
         seek = stream.seek
 
+        # Use Python integers for byte counts and the remaining length of the last fragment.
+        record_offset = operator.index(record_offset)
+        if record_count is not None:
+            record_count = operator.index(record_count)
+
         if group.uses_ld:
-            # Convert NumPy indices before calculating byte counts and subtracting whole fragments.
-            record_offset = operator.index(record_offset)
-            if record_count is not None:
-                record_count = operator.index(record_count)
             samples_size = channel_group.samples_byte_nr
             invalidation_size = channel_group.invalidation_bytes_nr
             invalidation_record_offset = record_offset * invalidation_size
