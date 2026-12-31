@@ -6249,12 +6249,12 @@ class MDF:
                         if not all_ok:
                             t = t[indices]
                             if len(t):
-                                for i, (samples, invalidation_bits) in enumerate(sigs):
+                                for sig_index, (samples, invalidation_bits) in enumerate(sigs):
                                     if invalidation_bits is not None:
                                         invalidation_bits = invalidation_bits[indices]
                                     samples = samples[indices]
 
-                                    sigs[i] = (samples, invalidation_bits)
+                                    sigs[sig_index] = (samples, invalidation_bits)
 
                     out.extend(cg_nr, sigs)
 
