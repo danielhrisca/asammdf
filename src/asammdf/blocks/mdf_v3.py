@@ -1206,7 +1206,13 @@ class MDF3(MDF_Common[Group]):
                 name = signal.name
                 display_names = signal.display_names
 
-                if signal.samples.dtype.kind == "u" and 0 < signal.bit_count <= 4:
+                # a small bit count cuts larger values (calculated signals) and the low byte of big endian values
+                if (
+                    signal.samples.dtype.kind == "u"
+                    and s_type == v23c.DATA_TYPE_UNSIGNED_INTEL
+                    and 0 < signal.bit_count <= 4
+                    and np.asarray(signal.samples).max(initial=0) < 1 << signal.bit_count
+                ):
                     s_size_ = signal.bit_count
                 else:
                     s_size_ = s_size

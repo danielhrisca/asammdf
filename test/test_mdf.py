@@ -756,6 +756,23 @@ class TestMDF(unittest.TestCase):
                 if isinstance(inp, BytesIO):
                     inp.close()
 
+    def test_append_values_above_bit_count(self) -> None:
+        t = np.arange(3.0)
+        for version in ("3.30", "4.10"):
+            with self.subTest(version=version):
+                with MDF(version=version) as mdf:
+                    mdf.append(Signal(np.array([1, 9, 15], dtype="u1"), t, name="gear", bit_count=4))
+                    gear = mdf.get("gear")
+                    mdf.append(gear + 1)
+                    mdf.append(gear.extend(Signal(np.array([16, 200, 255], dtype="u1"), t + 3, name="gear")))
+                    mdf.append(gear.astype(">u2"))
+                    path = mdf.save(Path(TestMDF.tempdir.name) / "above_bit_count", overwrite=True)
+                with MDF(path) as mdf:
+                    np.testing.assert_array_equal(mdf.get("gear", group=1).samples, [2, 10, 16])
+                    np.testing.assert_array_equal(mdf.get("gear", group=2).samples, [1, 9, 15, 16, 200, 255])
+                    np.testing.assert_array_equal(mdf.get("gear", group=3).samples, [1, 9, 15])
+                    self.assertEqual(mdf.groups[0].channels[1].bit_count, 4)
+
     def test_scramble(self) -> None:
         print("MDF scramble tests")
 
