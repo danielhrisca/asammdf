@@ -210,15 +210,8 @@ class TestPushButtons(TestPlotWidget):
             QtCore.Qt.KeyboardModifier.NoModifier,
             self.plot.channel_selection.visualItemRect(self.plot_tree_channel_1).center(),
         )
-        # Process flash until signal is present on plot.
-        for _ in range(10):
-            self.processEvents(timeout=0.01)
-            focus_mode_channel_1_pixmap = self.plot.plot.viewport().grab()
-            if Pixmap.has_color(
-                pixmap=focus_mode_channel_1_pixmap,
-                color_name=self.plot_graph_channel_1.color_name,
-            ):
-                break
+        # A fixed number of grabs can finish before the flash timer redraws the curve.
+        self.assertTrue(self.is_not_blinking(self.plot.plot.viewport(), {self.plot_graph_channel_1.color_name}))
 
         # Evaluate
         focus_mode_channel_1_pixmap = self.plot.plot.viewport().grab()
