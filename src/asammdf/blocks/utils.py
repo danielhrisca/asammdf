@@ -1688,12 +1688,12 @@ def pandas_query_compatible(name: str) -> str:
 
     if name.startswith(tuple(string.digits)):
         name = "file_" + name
-    try:
-        exec(f"from pandas import {name}")
-    except ImportError:
-        pass
-    else:
+
+    # use explicit attribute lookup instead of exec so that channel names
+    # coming from untrusted files are never evaluated as Python code
+    if hasattr(pd, name):
         name = f"{name}__"
+
     return name
 
 
