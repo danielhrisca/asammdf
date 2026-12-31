@@ -9,7 +9,7 @@ from pathlib import Path
 import struct
 import tempfile
 import tracemalloc
-from typing import Any
+from typing import Any, cast
 import unittest
 from unittest.mock import patch
 
@@ -2480,6 +2480,61 @@ class TestMDF4(unittest.TestCase):
                     with open(path, newline="") as csv_file:
                         rows = list(csv.DictReader(csv_file))
                     self.assertEqual([row["CAN_DataFrame.ID"] for row in rows], ["7E0", "nan"])
+
+    def test_columnar_partial_read_with_invalidation(self) -> None:
+        t = np.arange(17, dtype=np.float64)
+        invalid = t % 5 == 2
+        with MDF(version="4.20", columnar_storage=True) as mdf:  # type: ignore[call-arg]
+            mdf.append(Signal(t * 2, t, name="x", invalidation_bits=invalid))
+            path = mdf.save(Path(self.tempdir.name) / "columnar_window.mf4", overwrite=True)
+
+        with MDF(path) as mdf:
+            for fragment_size in (0, 16):
+                mdf.configure(read_fragment_size=fragment_size)
+                for count in (2, 5, 0):
+                    with self.subTest(fragment_size=fragment_size, count=count):
+                        window = slice(1, count + 1)
+                        sig = mdf.get("x", record_offset=1, record_count=count, ignore_invalidation_bits=True)
+                        np.testing.assert_array_equal(sig.samples, t[window] * 2)
+                        np.testing.assert_array_equal(sig.timestamps, t[window])
+                        np.testing.assert_array_equal(sig.invalidation_bits, invalid[window])
+                        valid = mdf.get("x", record_offset=1, record_count=count)
+                        np.testing.assert_array_equal(valid.timestamps, t[window][~invalid[window]])
+
+    def test_columnar_partial_read_with_unsigned_count(self) -> None:
+        t = np.arange(17, dtype=np.float64)
+        with MDF(version="4.20", columnar_storage=True) as mdf:  # type: ignore[call-arg]
+            mdf.append(Signal(t * 2, t, name="x"))
+            path = mdf.save(Path(self.tempdir.name) / "columnar_count.mf4", overwrite=True)
+
+        with MDF(path) as mdf:
+            # The second fragment contains just one of the three requested records.
+            mdf.configure(read_fragment_size=16)
+            sig = mdf.get("x", record_offset=2, record_count=cast(int, np.uint16(3)))
+            np.testing.assert_array_equal(sig.samples, [4, 6, 8])
+            np.testing.assert_array_equal(sig.timestamps, [2, 3, 4])
+
+    def test_columnar_invalidation_across_blocks(self) -> None:
+        t = np.arange(17, dtype=np.float64)
+        invalid = t % 5 == 2
+        with MDF(version="4.20", columnar_storage=True) as mdf:  # type: ignore[call-arg]
+            mdf.append(Signal(t * 2, t, name="x", invalidation_bits=invalid))
+            mdf.configure(write_fragment_size=18)
+            path = mdf.save(Path(self.tempdir.name) / "columnar_carry.mf4", overwrite=True)
+
+        with MDF(path) as mdf:
+            mdf.configure(read_fragment_size=16)
+            reader = mdf._mdf
+            assert isinstance(reader, MDF4)
+            group = reader.groups[mdf.whereis("x")[0][0]]
+            # Start halfway through a block, so each fragment spans two blocks.
+            masks = []
+            for fragment in reader._load_data(group, record_offset=1):
+                mask = fragment.invalidation_data
+                assert mask is not None
+                self.assertEqual(len(mask), fragment.record_count)
+                masks.append(mask)
+            np.testing.assert_array_equal(np.frombuffer(b"".join(masks), dtype=bool), invalid[1:])
 
     def test_columnar_master_writeable(self) -> None:
         t = np.arange(500, dtype="f8") * 0.01

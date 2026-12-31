@@ -12,6 +12,7 @@ import logging
 from math import ceil, floor, prod
 from mimetypes import guess_type
 import mmap
+import operator
 import os
 from pathlib import Path
 import shutil
@@ -1181,6 +1182,10 @@ class MDF4(MDF_Common[Group]):
         seek = stream.seek
 
         if group.uses_ld:
+            # Convert NumPy indices before calculating byte counts and subtracting whole fragments.
+            record_offset = operator.index(record_offset)
+            if record_count is not None:
+                record_count = operator.index(record_count)
             samples_size = channel_group.samples_byte_nr
             invalidation_size = channel_group.invalidation_bytes_nr
             invalidation_record_offset = record_offset * invalidation_size
@@ -1196,9 +1201,10 @@ class MDF4(MDF_Common[Group]):
         if record_count is not None:
             invalidation_record_count = record_count * invalidation_size
             record_count *= samples_size
-            max_size = record_count + invalidation_record_count
+            # LD invalidation bytes are separate. All other record sizes already include them.
+            max_size = record_count
         else:
-            max_size = (invalidation_size + samples_size) * channel_group.cycles_nr
+            max_size = samples_size * channel_group.cycles_nr
 
         if not samples_size or not channel_group.cycles_nr:
             if rm:
@@ -1306,11 +1312,7 @@ class MDF4(MDF_Common[Group]):
                         new_invalidation_data = b"\0" * (count * invalidation_size)
 
                     else:
-                        # Keep data ``original_size`` intact; invalidation length is tracked
-                        # separately via ``inv_size`` / ``invalidation_original_size``.
                         new_invalidation_data, _ = self._disk_cache.get(stream, invalidation_info)
-
-                    inv_size = len(new_invalidation_data)
 
                 if offset < record_offset:
                     delta = record_offset - offset
@@ -1321,7 +1323,6 @@ class MDF4(MDF_Common[Group]):
                     if rm and invalidation_size:
                         delta = invalidation_record_offset - invalidation_offset
                         new_invalidation_data = new_invalidation_data[delta:]
-                        inv_size -= delta
                         invalidation_offset = invalidation_record_offset
 
                 if block:
@@ -1390,17 +1391,17 @@ class MDF4(MDF_Common[Group]):
                             new_invalidation_data = new_invalidation_data[invalidation_split_size:]
 
                         if record_count is not None:
+                            __data = chunk[:record_count]
+                            _count = len(__data) // samples_size
                             if rm and invalidation_size:
                                 yield Fragment(
-                                    chunk[:record_count],
+                                    __data,
                                     offset // samples_size,
                                     _count,
                                     invalidation_data_[:invalidation_record_count],
                                 )
                                 invalidation_record_count -= len(invalidation_data_)
                             else:
-                                __data = chunk[:record_count]
-                                _count = len(__data) // samples_size
                                 yield Fragment(__data, offset // samples_size, _count, None)
                             has_yielded = True
                             record_count -= split_size
@@ -1426,7 +1427,6 @@ class MDF4(MDF_Common[Group]):
                         invalidation_offset += invalidation_split_size
                         invalidation_data = []
                         cur_invalidation_size = 0
-                        inv_size -= invalidation_split_size - cur_invalidation_size
 
                 if finished:
                     cur_size = 0
@@ -1444,7 +1444,7 @@ class MDF4(MDF_Common[Group]):
 
                     if rm and invalidation_size:
                         invalidation_data.append(new_invalidation_data)
-                        cur_invalidation_size += inv_size
+                        cur_invalidation_size += len(new_invalidation_data)
 
                     if record_count is not None and cur_size >= record_count:
                         finished = True
