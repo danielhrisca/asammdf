@@ -1088,6 +1088,39 @@ class TestMDF4(unittest.TestCase):
         np.testing.assert_array_equal(signal.samples, frames[1:3], strict=True)
         self.assertLess(max(len(call.args[0]) for call in scan.call_args_list), 2 << 20)
 
+    def test_partial_read_of_single_vlsd_block(self) -> None:
+        # The longest sample is outside the window. Its unaligned length field
+        # determines the dtype without copying all the frame payloads.
+        frames = np.array([b"A", b"BC", b"DEF", b"G" * (1 << 20)] + [b"H" * (1 << 20)] * 7)
+        with MDF(version="4.10", compact_vlsd=True) as mdf:  # type: ignore[call-arg]
+            mdf.append(Signal(frames, np.arange(len(frames), dtype=np.float64), name="frames", encoding="latin-1"))
+            mdf.configure(write_fragment_size=0)
+            path = mdf.save(Path(self.tempdir.name) / "vlsd_single.mf4", overwrite=True)
+
+        with MDF(path) as mdf:
+            tracemalloc.start()
+            try:
+                signal = mdf.get("frames", record_offset=1, record_count=2)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+
+            np.testing.assert_array_equal(signal.samples, frames[1:3], strict=True)
+            np.testing.assert_array_equal(signal.timestamps, [1.0, 2.0])
+            self.assertLess(peak, 8 << 20)
+            np.testing.assert_array_equal(mdf.get("frames").samples, frames, strict=True)
+
+    def test_partial_read_of_vlsd_channel_in_memory(self) -> None:
+        # Non-mapped files must still use the streaming reader.
+        frames = np.array([b"A", b"BC", b"DEF", b"GHJKL", b"MNOP"])
+        with MDF(version="4.10", compact_vlsd=True) as mdf:  # type: ignore[call-arg]
+            mdf.append(Signal(frames, np.arange(len(frames), dtype=np.float64), name="frames", encoding="latin-1"))
+            path = mdf.save(Path(self.tempdir.name) / "vlsd_memory.mf4", overwrite=True)
+        with MDF(BytesIO(path.read_bytes())) as mdf:
+            signal = mdf.get("frames", record_offset=1, record_count=2)
+            np.testing.assert_array_equal(signal.samples, frames[1:3], strict=True)
+            np.testing.assert_array_equal(signal.timestamps, [1.0, 2.0])
+
     def test_open_sync_channel_linked_to_attachment(self) -> None:
         # the data link of a sync channel points to the attachment, not to signal data
         records = b"".join(np.float64(i * 0.1).tobytes() + i.to_bytes(4, "little") for i in range(3))
