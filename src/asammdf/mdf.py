@@ -89,6 +89,7 @@ from .blocks.utils import (
     NoRecordInfo,
     plausible_timestamps,
     randomized_string,
+    raster_timestamps,
     SUPPORTED_VERSIONS,
     Terminated,
     THREAD_COUNT,
@@ -4407,13 +4408,9 @@ class MDF:
                 t_min = np.amin(t_min_list)
                 t_max = np.amax(t_max_list)
 
-                num = float(np.float64((t_max - t_min) / raster))
-                if num.is_integer():
-                    master = np.linspace(t_min, t_max, int(num) + 1)
-                else:
-                    master = np.arange(t_min, t_max, raster)
-                    if endpoint:
-                        master = np.concatenate([master, [t_max]])
+                master = raster_timestamps(t_min, t_max, raster)
+                if endpoint and t_max not in master[-1:]:
+                    master = np.concatenate([master, [t_max]])
 
             else:
                 master = np.array([], dtype="<f8")

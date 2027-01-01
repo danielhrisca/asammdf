@@ -1997,6 +1997,14 @@ def plausible_timestamps(
         return all_ok, idx
 
 
+def raster_timestamps(start: float, stop: float, raster: float) -> NDArray[np.float64]:
+    """Timestamps from `start` to `stop` with the step `raster`."""
+    num = float((stop - start) / raster)
+    if num.is_integer():
+        return np.linspace(start, stop, int(num) + 1)
+    return np.arange(start, stop, raster, dtype=np.float64)
+
+
 table = str.maketrans(
     {
         "<": "&lt;",

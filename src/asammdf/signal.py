@@ -936,7 +936,8 @@ class Signal:  # noqa: PLW1641
                 cached = index_cache.get(key) if index_cache is not None else None
                 if cached is not None:
                     return cached[2]
-                idx = np.searchsorted(signal.timestamps, new_timestamps, side="right")
+                # the timestamps of a raster can be a rounding error before the recorded ones
+                idx = np.searchsorted(signal.timestamps, np.asarray(new_timestamps) + 5e-10, side="right")
                 idx -= 1
                 idx[idx < 0] = 0
                 if index_cache is not None:

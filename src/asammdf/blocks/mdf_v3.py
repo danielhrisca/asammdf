@@ -26,10 +26,8 @@ from numpy import (
     ascontiguousarray,
     column_stack,
     concatenate,
-    float32,
     float64,
     frombuffer,
-    linspace,
     searchsorted,
     uint16,
     unique,
@@ -62,6 +60,7 @@ from .utils import (
     MdfException,
     NamedTemporaryFile,
     NoRecordInfo,
+    raster_timestamps,
     Terminated,
     UniqueDB,
     validate_version_argument,
@@ -2835,11 +2834,7 @@ class MDF3(MDF_Common[Group]):
                     record_count=record_count,
                 )
                 if raster and len(timestamps) > 1:
-                    num = float(float32((timestamps[-1] - timestamps[0]) / raster))
-                    if num.is_integer():
-                        t = linspace(timestamps[0], timestamps[-1], int(num))
-                    else:
-                        t = arange(timestamps[0], timestamps[-1], raster)
+                    t = raster_timestamps(timestamps[0], timestamps[-1], raster)
 
                     vals = (
                         Signal(vals, timestamps, name="_")
@@ -2941,11 +2936,7 @@ class MDF3(MDF_Common[Group]):
                     timestamps = times[0]
 
                 if raster and len(timestamps) > 1:
-                    num = float(float32((timestamps[-1] - timestamps[0]) / raster))
-                    if num.is_integer():
-                        t = linspace(timestamps[0], timestamps[-1], int(num))
-                    else:
-                        t = arange(timestamps[0], timestamps[-1], raster)
+                    t = raster_timestamps(timestamps[0], timestamps[-1], raster)
 
                     vals = (
                         Signal(vals, timestamps, name="_")
