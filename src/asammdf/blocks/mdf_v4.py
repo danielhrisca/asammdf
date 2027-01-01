@@ -1255,6 +1255,8 @@ class MDF4(MDF_Common[Group]):
 
             cur_size = 0
             data: list[object] = []
+            chunk: bytes | bytearray
+            __data: bytes | bytearray
 
             cur_invalidation_size = 0
             invalidation_data: list[bytes] = []
