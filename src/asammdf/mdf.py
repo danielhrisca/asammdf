@@ -12,6 +12,7 @@ from io import BufferedIOBase, BytesIO
 import logging
 import math
 import mmap
+import operator
 import os
 from pathlib import Path
 import re
@@ -4727,6 +4728,11 @@ class MDF:
                 comment="">
         ]
         """
+
+        # A window can end beyond the range of its NumPy index type or start past a shorter group.
+        record_offset = operator.index(record_offset)
+        if record_count is not None:
+            record_count = operator.index(record_count)
 
         if not isinstance(self._mdf, mdf_v4.MDF4) or self._mdf._from_filelike:
             return self._select_fallback(

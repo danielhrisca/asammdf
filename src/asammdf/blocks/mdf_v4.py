@@ -12,6 +12,7 @@ import logging
 from math import ceil, floor, prod
 from mimetypes import guess_type
 import mmap
+import operator
 import os
 from pathlib import Path
 import shutil
@@ -1180,6 +1181,11 @@ class MDF4(MDF_Common[Group]):
         read = stream.read
         seek = stream.seek
 
+        # Use Python integers for byte counts and the remaining length of the last fragment.
+        record_offset = operator.index(record_offset)
+        if record_count is not None:
+            record_count = operator.index(record_count)
+
         if group.uses_ld:
             samples_size = channel_group.samples_byte_nr
             invalidation_size = channel_group.invalidation_bytes_nr
@@ -1196,9 +1202,10 @@ class MDF4(MDF_Common[Group]):
         if record_count is not None:
             invalidation_record_count = record_count * invalidation_size
             record_count *= samples_size
-            max_size = record_count + invalidation_record_count
+            # LD invalidation bytes are separate. All other record sizes already include them.
+            max_size = record_count
         else:
-            max_size = (invalidation_size + samples_size) * channel_group.cycles_nr
+            max_size = samples_size * channel_group.cycles_nr
 
         if not samples_size or not channel_group.cycles_nr:
             if rm:
@@ -1248,6 +1255,8 @@ class MDF4(MDF_Common[Group]):
 
             cur_size = 0
             data: list[object] = []
+            chunk: bytes | bytearray
+            __data: bytes | bytearray
 
             cur_invalidation_size = 0
             invalidation_data: list[bytes] = []
@@ -1306,11 +1315,7 @@ class MDF4(MDF_Common[Group]):
                         new_invalidation_data = b"\0" * (count * invalidation_size)
 
                     else:
-                        # Keep data ``original_size`` intact; invalidation length is tracked
-                        # separately via ``inv_size`` / ``invalidation_original_size``.
                         new_invalidation_data, _ = self._disk_cache.get(stream, invalidation_info)
-
-                    inv_size = len(new_invalidation_data)
 
                 if offset < record_offset:
                     delta = record_offset - offset
@@ -1321,7 +1326,6 @@ class MDF4(MDF_Common[Group]):
                     if rm and invalidation_size:
                         delta = invalidation_record_offset - invalidation_offset
                         new_invalidation_data = new_invalidation_data[delta:]
-                        inv_size -= delta
                         invalidation_offset = invalidation_record_offset
 
                 if block:
@@ -1390,17 +1394,17 @@ class MDF4(MDF_Common[Group]):
                             new_invalidation_data = new_invalidation_data[invalidation_split_size:]
 
                         if record_count is not None:
+                            __data = chunk[:record_count]
+                            _count = len(__data) // samples_size
                             if rm and invalidation_size:
                                 yield Fragment(
-                                    chunk[:record_count],
+                                    __data,
                                     offset // samples_size,
                                     _count,
                                     invalidation_data_[:invalidation_record_count],
                                 )
                                 invalidation_record_count -= len(invalidation_data_)
                             else:
-                                __data = chunk[:record_count]
-                                _count = len(__data) // samples_size
                                 yield Fragment(__data, offset // samples_size, _count, None)
                             has_yielded = True
                             record_count -= split_size
@@ -1426,7 +1430,6 @@ class MDF4(MDF_Common[Group]):
                         invalidation_offset += invalidation_split_size
                         invalidation_data = []
                         cur_invalidation_size = 0
-                        inv_size -= invalidation_split_size - cur_invalidation_size
 
                 if finished:
                     cur_size = 0
@@ -1444,7 +1447,7 @@ class MDF4(MDF_Common[Group]):
 
                     if rm and invalidation_size:
                         invalidation_data.append(new_invalidation_data)
-                        cur_invalidation_size += inv_size
+                        cur_invalidation_size += len(new_invalidation_data)
 
                     if record_count is not None and cur_size >= record_count:
                         finished = True
@@ -8794,7 +8797,7 @@ class MDF4(MDF_Common[Group]):
                                 for i, addr in enumerate(di_addr):
                                     ld_kwargs[f"invalidation_bits_addr_{i}"] = addr  # type: ignore[literal-required]
 
-                            if self.version >= "4.30":
+                            if self.version >= "4.30" and compression:
                                 ld_kwargs["zip_info"] = zip_type
                                 ld_kwargs["zip_info_inval"] = zip_type
                                 ld_kwargs["flags"] |= v4c.FLAG_LD_ZIP_INFO_VALID
