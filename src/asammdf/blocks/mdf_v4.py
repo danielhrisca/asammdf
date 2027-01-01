@@ -8581,6 +8581,8 @@ class MDF4(MDF_Common[Group]):
                         zip_type = v4c.FLAG_DZ_ZSTD
                     case v4c.CompressionAlgorithm.TRANSPOSED_ZSTD:
                         zip_type = v4c.FLAG_DZ_TRANSPOSED_ZSTD
+                    case _:
+                        zip_type = v4c.FLAG_DZ_DEFLATE
 
             # write DataBlocks first
             for gp_nr, gp in enumerate(self.groups):
@@ -8794,7 +8796,7 @@ class MDF4(MDF_Common[Group]):
                                 for i, addr in enumerate(di_addr):
                                     ld_kwargs[f"invalidation_bits_addr_{i}"] = addr  # type: ignore[literal-required]
 
-                            if self.version >= "4.30":
+                            if compression and self.version >= "4.30":
                                 ld_kwargs["zip_info"] = zip_type
                                 ld_kwargs["zip_info_inval"] = zip_type
                                 ld_kwargs["flags"] |= v4c.FLAG_LD_ZIP_INFO_VALID
@@ -8830,10 +8832,6 @@ class MDF4(MDF_Common[Group]):
                                 data_ = fragment.data
 
                                 if compression and self.version >= "4.10":
-                                    if compression == 1:
-                                        zip_type = v4c.FLAG_DZ_DEFLATE
-                                    else:
-                                        zip_type = v4c.FLAG_DZ_TRANSPOSED_DEFLATE
                                     if compression == 1:
                                         param = 0
                                     else:

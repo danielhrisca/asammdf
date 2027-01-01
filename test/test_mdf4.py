@@ -2416,6 +2416,41 @@ class TestMDF4(unittest.TestCase):
                 self.assertEqual(len(ret.samples), len(expected))
                 self.assertTrue(np.allclose(ret.samples, expected))
 
+    def test_save_fragments_with_requested_compression(self) -> None:
+        t = np.arange(20_000, dtype=np.float64)
+        for name, block_type in (
+            ("NO_COMPRESSION", v4c.DT_BLOCK),
+            ("DEFLATE", v4c.DZ_BLOCK_DEFLATE),
+            ("TRANSPOSED_DEFLATE", v4c.DZ_BLOCK_TRANSPOSED),
+            ("ZSTD", v4c.DZ_BLOCK_ZSTD),
+            ("TRANSPOSED_ZSTD", v4c.DZ_BLOCK_ZSTD_TRANSPOSED),
+            ("LZ4", v4c.DZ_BLOCK_LZ),
+            ("TRANSPOSED_LZ4", v4c.DZ_BLOCK_LZ_TRANSPOSED),
+        ):
+            with self.subTest(compression=name):
+                with MDF(version="4.30") as mdf:
+                    mdf.configure(write_fragment_size=64 * 1024)
+                    mdf.append(Signal(t, t, name="sig"))
+                    path = mdf.save(
+                        Path(self.tempdir.name) / "fragments.mf4",
+                        overwrite=True,
+                        compression=v4c.CompressionAlgorithm[name],
+                    )
+                with MDF(path) as mdf:
+                    self.assertGreater(len(mdf.groups[0].data_blocks), 1)
+                    self.assertEqual({block.block_type for block in mdf.groups[0].data_blocks}, {block_type})
+                    np.testing.assert_array_equal(mdf.get("sig").samples, t)
+
+        # the list block of uncompressed data names no zip type
+        with MDF(version="4.30", use_ld_blocks=True) as mdf:
+            mdf.configure(write_fragment_size=64 * 1024)
+            mdf.append(Signal(t, t, name="sig"))
+            path = mdf.save(Path(self.tempdir.name) / "fragments.mf4", overwrite=True)
+        with MDF(path) as mdf, open(path, "rb") as file:
+            ld_block = v4b.ListData(address=mdf.groups[0].data_group.data_block_addr, stream=file)
+            self.assertFalse(ld_block.flags & v4c.FLAG_LD_ZIP_INFO_VALID)
+            np.testing.assert_array_equal(mdf.get("sig").samples, t)
+
     def test_save_without_fragments_with_read_fragment_size(self) -> None:
         samples = np.arange(500, dtype=np.float64)
         with MDF(version="4.10") as mdf:
