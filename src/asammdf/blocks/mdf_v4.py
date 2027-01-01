@@ -1249,7 +1249,7 @@ class MDF4(MDF_Common[Group]):
             master_only = len(group.channels) == 1 and group.channels[0].channel_type == v4c.CHANNEL_TYPE_MASTER
             buffer = bytearray(split_size if master_only else 0)
             buffer_view = memoryview(buffer)
-            block: bytes | memoryview[int] = b""
+            block: bytes | bytearray | memoryview[int] = b""
 
             invalidation_split_size = int(invalidation_split_size)
 
@@ -1257,7 +1257,9 @@ class MDF4(MDF_Common[Group]):
             data: list[object] = []
 
             cur_invalidation_size = 0
-            invalidation_data: list[bytes] = []
+            invalidation_data: list[bytes | bytearray] = []
+            new_invalidation_data: bytes | bytearray
+            invalidation_data_: bytes | bytearray
 
             blocks = group.data_blocks
             first = 0
@@ -1308,7 +1310,7 @@ class MDF4(MDF_Common[Group]):
                             invalidation_offset += typing.cast(int, invalidation_info.original_size)
                     continue
 
-                new_data: bytes | memoryview[int]
+                new_data: bytes | bytearray | memoryview[int]
                 if (
                     mapped_window
                     and record_count is not None

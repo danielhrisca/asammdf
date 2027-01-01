@@ -3,9 +3,9 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from functools import wraps
 import logging
+import mmap
 from pathlib import Path
-import typing
-from typing import Any, Concatenate, Generic, Required
+from typing import Any, Concatenate, Generic, IO, Required
 
 import numpy as np
 from numpy.typing import DTypeLike, NDArray
@@ -20,6 +20,7 @@ from .utils import (
     ChannelsDB,
     ChannelsStore,
     DataBlockInfo,
+    FileLike,
     MdfException,
     SignalDataBlockInfo,
 )
@@ -151,7 +152,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
                 if delta <= 0:
                     break
 
-    def cycles(self):
+    def cycles(self) -> int:
 
         total_size = 0
         for block in self.data_blocks:
@@ -231,7 +232,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         if blocks := self.channels[index].signal_data:
             yield from blocks
 
-    def record_size(self):
+    def record_size(self) -> int:
         if self._record_size == -1:
 
             size = self.channel_group.samples_byte_nr
@@ -257,30 +258,30 @@ _Group = TypeVar("_Group", GroupV3, GroupV4)
 
 class DiskCache:
 
-    def __init__(self, max_size=GLOBAL_OPTIONS["max_disk_cache_size"]):
+    def __init__(self, max_size: int = GLOBAL_OPTIONS["max_disk_cache_size"]) -> None:
         self.size = 0
         self.max_size = max_size
-        self.blocks = {}
+        self.blocks: dict[tuple[FileLike | mmap.mmap | IO[bytes], int, int | None], tuple[bytes | bytearray, int]] = {}
 
-    def clear(self):
+    def clear(self) -> None:
         self.size = 0
         self.blocks.clear()
 
-    def get(self, stream, info):
+    def get(self, stream: FileLike | mmap.mmap | IO[bytes], info: DataBlockInfo) -> tuple[bytes | bytearray, int]:
         # the same address can be used in the file and in the temporary file
         key = stream, info.address, info.block_limit
         if key in self.blocks:
             return self.blocks[key]
 
         stream.seek(info.address)
-        new_data = stream.read(info.compressed_size)
+        new_data: bytes | bytearray = stream.read(info.compressed_size)
 
         if info.block_type:
             new_data = decompress(new_data, info.block_type, info.original_size)
 
             if info.block_type % 2 == 0:
                 # tranposed data
-                cols = typing.cast(int, info.param)
+                cols = info.param
                 lines = info.original_size // cols
                 matrix_size = lines * cols
 
@@ -302,7 +303,7 @@ class DiskCache:
             while size + self.size > self.max_size:
 
                 first_key = next(iter(self.blocks))
-                first_data, first_data_size = self.blocks.pop(first_key)
+                _, first_data_size = self.blocks.pop(first_key)
                 self.size -= first_data_size
 
             self.size += size
