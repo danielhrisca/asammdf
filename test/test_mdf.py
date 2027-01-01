@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+from datetime import datetime
 from io import BytesIO
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ from pandas import concat, DataFrame
 
 from asammdf import MDF, Signal, SUPPORTED_VERSIONS
 from asammdf.blocks.utils import MdfException
+from asammdf.blocks.v4_blocks import EventBlock
 from asammdf.mdf import SearchMode
 
 from .utils import cycles, generate_arrays_test_file, generate_test_file
@@ -681,6 +683,137 @@ class TestMDF(unittest.TestCase):
 
                 np.testing.assert_allclose(slow.timestamps[3:], [1.2, 1.7, 2.2])
                 np.testing.assert_allclose(fast.timestamps[6:], np.linspace(1.2, 2.2, 6))
+
+    def test_events_of_all_files(self) -> None:
+        t = np.arange(3.0)
+        # column storage has a group for each channel
+        for columnar, output_columnar in ((False, False), (True, False), (False, True)):
+            files = []
+            for i, names in enumerate(("yz", "zy")):
+                mdf = MDF(version="4.20", columnar_storage=columnar)
+                mdf.append([Signal(t, t, name="x"), Signal(t, t, name="x")], common_timebase=True)
+                mdf.append([Signal(t, t, name=name) for name in names], common_timebase=True)
+                mdf.start_time = datetime(2026, 12, 1, 12, 0, 10 * i)
+                # events of the channel z, of the second x with the first event as range start,
+                # of the group of z and of the file with a range that has links in both directions
+                x, z = mdf.whereis("x")[1], mdf.whereis("z")[0]
+                for value, scopes in ((1, [z]), (2, [x]), (3, [z[0]]), (4, []), (5, [])):
+                    event = EventBlock(sync_base=value, **{f"scope_{j}_addr": 0 for j in range(len(scopes))})
+                    event.scopes.extend(scopes)
+                    mdf.events.append(event)
+                for index, range_start, range_type in ((1, 0, 2), (3, 4, 1), (4, 3, 2)):
+                    mdf.events[index].range_start = range_start
+                    mdf.events[index].range_type = range_type
+                files.append(mdf)
+
+            for function, order, offsets in (
+                (MDF.concatenate, files, (0, 10)),
+                (MDF.concatenate, files[::-1], (10, 13)),
+                (MDF.stack, files[::-1], (10, 0)),
+            ):
+                with self.subTest(
+                    columnar=columnar, output=output_columnar, function=function.__name__, offsets=offsets
+                ):
+                    with function(order, version="4.20", columnar_storage=output_columnar) as mdf:
+                        path = mdf.save(Path(TestMDF.tempdir.name) / "events", overwrite=True)
+                    times, scopes = [], []
+                    with MDF(path) as mdf:
+                        for i, offset in enumerate(offsets):
+                            copy = i if function == MDF.stack else 0
+                            x, z = mdf.whereis("x")[2 * copy + 1], mdf.whereis("z")[copy]
+                            group = list(mdf.virtual_groups)[2 * copy + 1]
+                            times += [offset + value for value in range(1, 6)]
+                            scopes += [[z], [x], [group], [], []]
+                        np.testing.assert_allclose([event.value for event in mdf.events], times)
+                        self.assertEqual([event.scopes for event in mdf.events], scopes)
+                        range_starts = [event.range_start for event in mdf.events]
+                        self.assertEqual(range_starts, [None, 0, None, 4, 3, None, 5, None, 9, 8])
+
+                    with function(order, version="3.30") as mdf:
+                        triggers = [(trigger["group"], trigger["time"]) for trigger in mdf.iter_get_triggers()]
+                    expected = []
+                    for i, offset in enumerate(offsets):
+                        first = 2 * i if function == MDF.stack else 0
+                        expected += [(first, offset + value) for value in (2, 4, 5)]
+                        expected += [(first + 1, offset + value) for value in (1, 3, 4, 5)]
+                    np.testing.assert_allclose(sorted(triggers), sorted(expected))
+            for mdf in files:
+                mdf.close()
+
+    def test_events_of_cut_files(self) -> None:
+        def event_times(mdf: MDF) -> list[float]:
+            if mdf.version < "4.00":
+                return [trigger["time"] for trigger in mdf.iter_get_triggers()]
+            return [event.value for event in mdf.events]
+
+        t = np.arange(10.0)
+        paths = {}
+        with MDF(version="4.10") as mdf:
+            mdf.append(Signal(t, t, name="x"))
+            mdf.append(Signal(t, t, name="y"))
+            # 1400000000 * 1e-9 is slightly above 1.4, the last event is the end of a range from the first one,
+            # which has the scope of both
+            mdf.events.append(EventBlock(sync_base=1, range_type=1, scope_0_addr=0))
+            mdf.events[0].scopes.append(1)
+            mdf.events.append(EventBlock(sync_base=1400000000, sync_factor=1e-9))
+            mdf.events.append(EventBlock(sync_base=8, range_type=2))
+            mdf.events[1].parent = mdf.events[2].range_start = 0
+            for version in ("3.30", "4.10"):
+                paths[version] = mdf.convert(version).save(Path(TestMDF.tempdir.name) / "cut_events", overwrite=True)
+
+        for version, options, kwargs in (
+            ("3.30", {}, {}),
+            ("3.30", {"time_from_zero": True}, {}),
+            ("4.10", {}, {}),
+            ("4.10", {"time_from_zero": True}, {}),
+            ("4.10", {"inplace": True}, {}),
+            ("4.10", {}, {"add_array_components": False}),
+        ):
+            with (
+                self.subTest(version=version, options=options, kwargs=kwargs),
+                MDF(paths[version], **kwargs) as first,
+                MDF(paths[version], **kwargs) as second,
+            ):
+                parts = [first.cut(stop=1.4, **options), second.cut(start=5, **options)]
+                np.testing.assert_allclose(event_times(parts[0]), [1, 1.4])
+                np.testing.assert_allclose(event_times(parts[1]), [3 if "time_from_zero" in options else 8])
+                joined = MDF.concatenate(parts, version="4.10")
+                np.testing.assert_allclose(event_times(joined), [1, 1.4, 8])
+                triggers = joined.convert("3.30").iter_get_triggers()
+                self.assertEqual([trigger["group"] for trigger in triggers], [1, 1, 1])
+                if parts[1].version >= "4.00":
+                    self.assertEqual(parts[1].events[0].range_type, 0)
+
+    def test_events_of_arrays_and_structures(self) -> None:
+        t, values = np.arange(3.0), np.ones((3, 2))
+        curve = np.rec.fromarrays([values, values], dtype=[("curve", "<f8", (2,)), ("axis", "<f8", (2,))])
+        frame = np.zeros(3, dtype=[("frame.id", "<u2"), ("frame.data", "u1")])
+        names = ["curve", "frame.id", "tail"]
+        with MDF() as file:
+            signals = [Signal(curve, t, name="curve"), Signal(frame, t, name="frame"), Signal(t, t, name="tail")]
+            file.append(signals, common_timebase=True)
+            for i, name in enumerate(names):
+                event = EventBlock(sync_base=i, sync_factor=0.1, scope_0_addr=0)
+                event.scopes.append(file.whereis(name)[0])
+                file.events.append(event)
+            file.events.append(EventBlock(sync_base=3, sync_factor=0.1))
+
+            for function, offsets in ((MDF.concatenate, (0, 3)), (MDF.stack, (0, 0))):
+                with self.subTest(function=function.__name__):
+                    with function([file, file], version="4.10") as mdf:
+                        scopes = [mdf.get_channel_name(gp, ch) for event in mdf.events for gp, ch in event.scopes]
+                    self.assertEqual(scopes, names * 2)
+
+                    # arrays and structures have their own group in MDF 3
+                    with function([file, file], version="3.30") as mdf:
+                        triggers = [(trigger["group"], trigger["time"]) for trigger in mdf.iter_get_triggers()]
+                        groups = np.array_split(np.arange(len(mdf.groups)), 2 if function == MDF.stack else 1)
+                        expected = []
+                        for i, offset in enumerate(offsets):
+                            copy = i if function == MDF.stack else 0
+                            expected += [(mdf.whereis(name)[copy][0], offset + j / 10) for j, name in enumerate(names)]
+                            expected += [(group, offset + 0.3) for group in groups[copy]]
+                    np.testing.assert_allclose(sorted(triggers), sorted(expected))
 
     def test_concatenate_channel_with_other_data_type(self) -> None:
         first, second = MDF(), MDF()
