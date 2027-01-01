@@ -419,6 +419,17 @@ class TestSignal(unittest.TestCase):
                 sig.interp(raster, index_cache=cache).samples, sig.interp(raster).samples, strict=True
             )
 
+    def test_linear_interp_invalid_neighbours(self) -> None:
+        invalidation_bits = np.array([False, True, False, False])
+        new_timestamps = np.array([-1, 0, 0.5, 1, 1.5, 2, 2.5, 3, 4])
+        for dtype in ("<f8", "<i4"):
+            samples = np.array([0, 1000, 4, 6], dtype=dtype)
+            s = Signal(samples, np.arange(4.0), name="S", invalidation_bits=invalidation_bits)
+            res = s.interp(new_timestamps, integer_interpolation_mode=1, float_interpolation_mode=1)
+            # between 0 and 2 only the valid samples 0 and 4 are used
+            self.assertEqual(res.validate().timestamps.tolist(), [-1, 0, 0.5, 2, 2.5, 3, 4])
+            self.assertEqual(res.validate().samples.tolist(), [0, 0, 1, 4, 5, 6, 6])
+
     def test_add(self) -> None:
         s = Signal(np.arange(5, dtype="<f4"), np.arange(5, dtype="<f8"), name="S")
 
