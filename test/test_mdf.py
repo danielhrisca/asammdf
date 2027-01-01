@@ -689,6 +689,31 @@ class TestMDF(unittest.TestCase):
         with first, second, self.assertRaisesRegex(MdfException, "channel x has data type int64 instead of float64"):
             MDF.concatenate([first, second])
 
+    def test_concatenate_channel_with_higher_bit_count(self) -> None:
+        t = np.arange(3.0)
+        for version, shape, columnar_storage in (("3.30", 3, False), ("4.10", (3, 4), False), ("4.20", (3, 4), True)):
+            for dtype in ("u1", "?"):
+                with self.subTest(version=version, dtype=dtype):
+                    files = []
+                    for i, (values, bit_count) in enumerate((([1, 0, 1], 4), ([2, 10, 60], 6), ([3, 100, 255], 8))):
+                        samples = np.array(values, dtype="u1" if i else dtype)
+                        x = Signal(samples, t + 3 * i, name="x", bit_count=bit_count)
+                        # wider channel with the same name, an array in MDF 4
+                        other = Signal(np.ones(shape, dtype="f4"), t + 3 * i, name="x")
+                        files.append(MDF(version=version))
+                        files[-1].append([x, other], common_timebase=True)
+                    # append stores 6 bits as 8
+                    files[1].groups[0].channels[1].bit_count = 6
+                    expected = [1, 0, 1, 2, 10, 60, 3, 100, 255]
+                    path = Path(TestMDF.tempdir.name) / "higher_bit_count"
+                    with MDF.concatenate(files, version=version, columnar_storage=columnar_storage) as mdf:
+                        np.testing.assert_array_equal(mdf.get("x", *mdf.whereis("x")[0]).samples, expected)
+                        path = mdf.save(path, overwrite=True)
+                    for file in files:
+                        file.close()
+                    with MDF(path) as mdf:
+                        np.testing.assert_array_equal(mdf.get("x", *mdf.whereis("x")[0]).samples, expected)
+
     @unittest.skipIf(sys.platform != "win32", "skip for unix for now")
     def test_filter(self) -> None:
         print("MDF read tests")

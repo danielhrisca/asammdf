@@ -3633,6 +3633,7 @@ class MDF:
 
         cg_dtypes: dict[int, list[np.dtype[Any]]] = {}
         included_channel_names: list[list[str]] = []
+        cg_bit_counts: dict[int, list[int]] = {}
         cg_map: dict[int, int] = {}
         invalidation_signals: dict[int, dict[int, int]] = {}
 
@@ -3914,6 +3915,7 @@ class MDF:
                             common_timebase=True,
                         )
                         MDF._transfer_channel_group_data(merged.groups[cg_nr].channel_group, cg)
+                        cg_bit_counts[cg_nr] = [sig.bit_count for sig in signals]
                         cg_map[group_index] = cg_nr
                         cg_dtypes[cg_nr] = [sig.samples.dtype for sig in signals]
 
@@ -3978,6 +3980,22 @@ class MDF:
                             # set the original channel group number back for extension
                             if reorder_channel_groups:
                                 cg_nr = cg_map[origin_gp_idx]
+                            if idx == 0:
+                                # append keeps bit counts up to 4 but stores whole bytes, so a channel that is wider
+                                # in this file than in the first one only needs its full bit count
+                                signals = typing.cast(list[Signal], signals)
+                                wider = {
+                                    sig.name
+                                    for sig, bit_count in zip(signals, cg_bit_counts[cg_nr], strict=False)
+                                    if sig.bit_count > bit_count
+                                }
+                                for gp_index in merged.virtual_groups[cg_nr].groups:
+                                    for channel in merged.groups[gp_index].channels:
+                                        if channel.name in wider and channel.bit_count <= 4:
+                                            channel.bit_count = channel.dtype.itemsize * 8
+                                            if channel.dtype.kind == "b":
+                                                channel.dtype = np.dtype("u1")
+                                            channel.prepare_record_info()
                             # the first file sets the record layout, so extend would reinterpret the bytes of
                             # a number stored with another width or as float instead of integer in a later file
                             for name, (samples, _), dtype in zip(
