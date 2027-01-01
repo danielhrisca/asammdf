@@ -544,6 +544,15 @@ class TestSignal(unittest.TestCase):
         res = s**3
         self.assertTrue(np.array_equal(res.samples, target))
 
+    def test_physical_copy(self) -> None:
+        for conversion in (None, from_dict({"a": 1, "b": 0}), from_dict({"a": 2, "b": 0})):
+            s = Signal(np.arange(3), np.arange(3.0), name="S", conversion=conversion)
+            phys = s.physical()
+            phys.samples[0] = 7
+            self.assertEqual(s.samples.tolist(), [0, 1, 2])
+        s = Signal(np.arange(3), np.arange(3.0), name="S")
+        self.assertTrue(np.shares_memory(s.physical(copy=False).samples, s.samples))
+
     def test_unary_operators_use_physical_values(self) -> None:
         s = Signal(np.array([1, 2], dtype="u1"), np.arange(2.0), name="S", conversion={"a": 0.3, "b": -0.5})
         physical = s.physical().samples

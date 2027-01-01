@@ -1022,8 +1022,8 @@ class Signal:  # noqa: PLW1641
             if len(self) and len(other):
                 start = max(self.timestamps[0], other.timestamps[0])
                 stop = min(self.timestamps[-1], other.timestamps[-1])
-                s1 = self.physical().cut(start, stop)
-                s2 = other.physical().cut(start, stop)
+                s1 = self.physical(copy=False).cut(start, stop)
+                s2 = other.physical(copy=False).cut(start, stop)
             else:
                 s1 = self
                 s2 = other
@@ -1054,7 +1054,7 @@ class Signal:  # noqa: PLW1641
             invalidation_bits = self.invalidation_bits
 
         else:
-            samples = self.physical().samples
+            samples = self.physical(copy=False).samples
             func = getattr(samples, func_name)
             s = func(other)
             conversion = None
@@ -1300,6 +1300,9 @@ class Signal:  # noqa: PLW1641
             encoding = None
 
         samples = samples.view(np.lib.format.drop_metadata(samples.dtype))
+        if copy and np.may_share_memory(samples, self.samples):
+            # without a conversion the samples are still the ones of this signal
+            samples = samples.copy()
 
         return Signal(
             samples,
