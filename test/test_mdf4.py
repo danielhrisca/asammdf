@@ -6,6 +6,7 @@ import importlib.util
 from io import BytesIO
 import os
 from pathlib import Path
+import pickle
 import struct
 import tempfile
 import tracemalloc
@@ -309,6 +310,89 @@ class TestMDF4(unittest.TestCase):
                         np.testing.assert_array_equal(
                             np.zeros_like(expected) if bits is None else bits, expected, strict=True
                         )
+
+    def test_append_same_invalidation_bit_of_different_groups(self) -> None:
+        t = np.arange(6.0)
+        masks = {"speed": t == 1, "gear": t == 4}
+        # with column storage each channel is in its own group and uses invalidation bit 0
+        with MDF(version="4.20", columnar_storage=True) as mdf:  # type: ignore[call-arg]
+            mdf.append([Signal(t, t, name=name, invalidation_bits=mask) for name, mask in masks.items()])
+            with mdf.convert("4.10") as converted:
+                for name, mask in masks.items():
+                    signal = converted.get(name, ignore_invalidation_bits=True)
+                    np.testing.assert_array_equal(signal.invalidation_bits, mask)
+
+    def test_append_same_invalidation_bit_of_different_files(self) -> None:
+        t = np.arange(6.0)
+        masks = {"speed": t == 1, "gear": t == 4}
+        with MDF(version="4.10") as merged:
+            signals = []
+            for name, mask in masks.items():
+                with MDF(version="4.10") as mdf:
+                    mdf.append(Signal(t, t, name=name, invalidation_bits=mask))
+                    signals.append(mdf.get(name, ignore_invalidation_bits=True))
+            merged.append(signals)
+            for name, mask in masks.items():
+                signal = merged.get(name, ignore_invalidation_bits=True)
+                np.testing.assert_array_equal(signal.invalidation_bits, mask)
+
+    def test_native_read_shared_invalidation_bit(self) -> None:
+        t = np.arange(6.0)
+        path = Path(self.tempdir.name) / "shared_bit.mf4"
+        with MDF(version="4.10") as mdf:
+            mask = InvalidationArray(t == 1, (0, 0))
+            mdf.append([Signal(t, t, name=name, invalidation_bits=mask) for name in "ABC"], common_timebase=True)
+            mdf.save(path)
+        with MDF(path) as mdf:
+            expected = mdf.get("A", ignore_invalidation_bits=True).invalidation_bits
+            assert expected is not None
+            with (
+                patch("asammdf.mdf.validate_blocks", return_value=True),
+                patch("asammdf.blocks.mdf_v4.validate_blocks", return_value=True),
+            ):
+                signals = [*mdf.select(["A", "B", "C"]), mdf.get("A", ignore_invalidation_bits=True)]
+            for signal in signals:
+                assert signal.invalidation_bits is not None
+                self.assertEqual(signal.invalidation_bits.origin, expected.origin)
+
+    def test_append_combined_invalidation_bits(self) -> None:
+        t = np.arange(1.0, 7.0)
+        with MDF(version="4.10") as mdf:
+            mdf.append([Signal(t, t, name=name, invalidation_bits=t == i) for name, i in (("A", 2), ("B", 5))])
+            a, b = (mdf.get(name, ignore_invalidation_bits=True) for name in "AB")
+            c = Signal(t[:4], t[:4], name="C")
+            same = a.extend(a).invalidation_bits
+            assert same is not None and a.invalidation_bits is not None
+            self.assertEqual(same.origin, a.invalidation_bits.origin)
+            for signals, expected in (
+                ([a, a - b], [[1], [1, 4]]),
+                ([b, b - c, c - b], [[4], [], []]),
+                ([a.extend(a), a.extend(b)], [[1, 7], [1, 10]]),
+                ([a.extend(a), a.extend(c), c.extend(a)], [[1, 7], [1], [5]]),
+                ([a.extend(pickle.loads(pickle.dumps(b))), pickle.loads(pickle.dumps(a))], [[1, 10], [1]]),
+            ):
+                index = mdf.append(signals)
+                for i, invalid in enumerate(expected, 1):
+                    signal = mdf.get(group=index, index=i, ignore_invalidation_bits=True)
+                    np.testing.assert_array_equal(np.flatnonzero(signal.invalidation_bits), invalid)
+
+    def test_extend_invalidation_bits_keep_position(self) -> None:
+        t = np.arange(6.0)
+        parts = [(t == 2, t == 3), (None, t == 4), (t == 5, None), (None, None)]
+        expected = [[1, 8, 23], [4, 9, 16]]
+        for columnar_storage in (False, True):
+            for first in ((t == 1, t == 4), (t == 1, InvalidationArray(t == 4, (0, 0)))):
+                with MDF(version="4.20", columnar_storage=columnar_storage) as mdf:  # type: ignore[call-arg]
+                    mdf.append(
+                        [Signal(t, t, name=name, invalidation_bits=mask) for name, mask in zip("AB", first, strict=True)],
+                        common_timebase=True,
+                    )
+                    for i, masks in enumerate(parts, 1):
+                        mdf.extend(0, [(t + 6 * i, None), *((t, mask) for mask in masks)])
+                    for name, invalid in zip("AB", expected, strict=True):
+                        signal = mdf.get(name, ignore_invalidation_bits=True)
+                        np.testing.assert_array_equal(signal.timestamps, np.arange(30.0))
+                        np.testing.assert_array_equal(np.flatnonzero(signal.invalidation_bits), invalid)
 
     def test_concatenate_shared_invalidation_bit(self) -> None:
         timestamps = np.arange(10, dtype=np.float64)

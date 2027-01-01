@@ -4885,6 +4885,10 @@ class MDF:
                     master = master[:record_count]
 
             for pair, (raw_data, invalidation_bits) in zip(pairs, raw_and_invalidation, strict=False):
+                if invalidation_bits is not None:
+                    # channels with the same bit share the mask, so its origin can already have the source
+                    invalidation_bits.origin = (*invalidation_bits.origin[:2], self._mdf._mask_source)
+
                 ch_index = pair[-1]
                 channel = grp.channels[ch_index]
                 channel_dtype, byte_size, byte_offset, bit_offset = channel.record_info
