@@ -861,6 +861,39 @@ class TestMDF(unittest.TestCase):
 
         mdf.close()
 
+    def test_get_raster(self) -> None:
+        for version in ("3.30", "4.10"):
+            with MDF(version=version) as mdf:
+                mdf.append(Signal(samples=np.arange(5, dtype="f8"), timestamps=np.arange(5) * 0.5, name="S"))
+                for raster in (0.25, 0.5, 1, 2):
+                    sig = mdf.get("S", raster=raster)
+                    self.assertEqual(sig.timestamps.tolist(), np.arange(0, 2.1, raster).tolist())
+                    self.assertEqual(sig.samples.tolist(), (sig.timestamps * 2).tolist())
+
+        # arrays and structures
+        t = np.arange(5) * 0.5
+        array = np.rec.fromarrays([np.ones((5, 2)), np.ones((5, 2))], dtype=[("A", "<f8", (2,)), ("axis", "<f8", (2,))])
+        structure = np.rec.fromarrays([np.ones(5), np.ones(5)], dtype=[("x", "<f8"), ("y", "<f8")])
+        with MDF(version="4.10") as mdf:
+            mdf.append([Signal(array, t, name="A"), Signal(structure, t, name="T")])
+            for name in ("A", "T"):
+                self.assertEqual(mdf.get(name, raster=0.25).timestamps.tolist(), np.arange(0, 2.1, 0.25).tolist())
+
+        # the raster and the recorded timestamps have different rounding errors
+        t = np.arange(100010, 105011) / 100
+        with MDF() as mdf:
+            mdf.append(Signal(np.arange(5001), t, name="S"))
+            for samples in (
+                mdf.get("S", raster=0.01).samples,
+                mdf.resample(0.01).get("S").samples,
+                mdf.to_dataframe(raster=0.01)["S"],
+            ):
+                np.testing.assert_array_equal(samples, np.arange(len(samples)))
+
+        # 1 ns later is a later sample, as in CAN logs
+        sig = Signal(np.arange(3), np.array([9000, 9001.000000001, 9002]), name="S")
+        self.assertEqual(sig.interp([9000, 9001, 9002]).samples.tolist(), [0, 0, 2])
+
     def test_resample(self) -> None:
         raster = 1.33
         sigs = [

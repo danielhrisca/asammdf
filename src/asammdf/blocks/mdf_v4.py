@@ -35,11 +35,9 @@ from numpy import (
     column_stack,
     concatenate,
     empty,
-    float32,
     float64,
     frombuffer,
     full,
-    linspace,
     nonzero,
     searchsorted,
     transpose,
@@ -107,6 +105,7 @@ from .utils import (
     NamedTemporaryFile,
     NoRecordInfo,
     NOT_FOUND,
+    raster_timestamps,
     SignalDataBlockInfo,
     Terminated,
     THREAD_COUNT,
@@ -5356,7 +5355,7 @@ class MDF4(MDF_Common[Group]):
             if timestamps is None:
                 raise RuntimeError("'timestamps' cannot be None if 'raster' is not None")
             if len(timestamps) > 1:
-                t = arange(timestamps[0], timestamps[-1], raster, dtype=np.float64)
+                t = raster_timestamps(timestamps[0], timestamps[-1], raster)
 
                 signal = Signal(vals, timestamps, name="_", invalidation_bits=invalidation_bits).interp(
                     t,
@@ -5721,7 +5720,7 @@ class MDF4(MDF_Common[Group]):
             if timestamps is None:
                 raise RuntimeError("'timestamps' cannot be None is 'raster' is not None")
             if len(timestamps) > 1:
-                t = arange(timestamps[0], timestamps[-1], raster, dtype=np.float64)
+                t = raster_timestamps(timestamps[0], timestamps[-1], raster)
 
                 signal = Signal(vals, timestamps, name="_", invalidation_bits=invalidation_bits).interp(
                     t,
@@ -6005,11 +6004,7 @@ class MDF4(MDF_Common[Group]):
                 if timestamps is None:
                     raise RuntimeError("'timestamps' cannot be None if 'raster' is not None")
                 if len(timestamps) > 1:
-                    num = float(float32((timestamps[-1] - timestamps[0]) / raster))
-                    if num.is_integer():
-                        t = linspace(timestamps[0], timestamps[-1], int(num))
-                    else:
-                        t = arange(timestamps[0], timestamps[-1], raster)
+                    t = raster_timestamps(timestamps[0], timestamps[-1], raster)
 
                     signal = Signal(vals, timestamps, name="_", invalidation_bits=invalidation_bits).interp(
                         t,
@@ -6252,11 +6247,7 @@ class MDF4(MDF_Common[Group]):
                 if timestamps is None:
                     raise RuntimeError("'timestamps' cannot be None if 'raster' is not None")
                 if len(timestamps) > 1:
-                    num = float(float32((timestamps[-1] - timestamps[0]) / raster))
-                    if num.is_integer():
-                        t = linspace(timestamps[0], timestamps[-1], int(num))
-                    else:
-                        t = arange(timestamps[0], timestamps[-1], raster)
+                    t = raster_timestamps(timestamps[0], timestamps[-1], raster)
 
                     signal = Signal(vals, timestamps, name="_", invalidation_bits=invalidation_bits).interp(
                         t,
