@@ -225,6 +225,32 @@ class TestGetChannelRawBytesComplete(unittest.TestCase):
         ((raw, _),) = get_channel_raw_bytes_complete(blocks, [(0, 6, -1)], str(path), 20, 6, 0, 0, 1)
         self.assertEqual(raw[60:], raw_records)
 
+    def test_damaged_block(self) -> None:
+        raw_records = bytes(range(256)) * 4
+        path = Path(self.tempdir.name) / "damaged.bin"
+        for block_type in (v4c.DZ_BLOCK_TRANSPOSED, v4c.DZ_BLOCK_LZ_TRANSPOSED, v4c.DZ_BLOCK_ZSTD_TRANSPOSED):
+            with self.subTest(block_type=block_type):
+                compressed = compress(raw_records, block_type)
+                path.write_bytes(compressed)
+                # one thread reads all three blocks, it must not wait forever after the first one failed
+                blocks = [DataBlockInfo(0, block_type, 1024, len(compressed) // 2, 8)] * 3
+                with self.assertRaisesRegex(ValueError, "decompress"):
+                    get_channel_raw_bytes_complete(blocks, [(0, 8, -1)], str(path), 384, 8, 0, 0, 1)
+
+    def test_lz4_block_longer_than_original_size(self) -> None:
+        raw_records = bytes(range(256)) * 4
+        path = Path(self.tempdir.name) / "long.bin"
+        compressed = compress(raw_records, v4c.DZ_BLOCK_LZ)
+        path.write_bytes(compressed)
+        block = DataBlockInfo(0, v4c.DZ_BLOCK_LZ, 512, len(compressed), 0)
+        with self.assertRaisesRegex(ValueError, "more than 512 bytes"):
+            get_channel_raw_bytes_complete([block], [(0, 8, -1)], str(path), 64, 8, 0, 0, 1)
+
+    def test_missing_file(self) -> None:
+        block = DataBlockInfo(address=0, block_type=v4c.DT_BLOCK, original_size=8, compressed_size=8, param=0)
+        with self.assertRaises(ValueError):
+            get_channel_raw_bytes_complete([block], [(0, 4, -1)], self.file_name + "x", 2, 4, 0, 0)
+
     def invalidation_bits(self, position: int) -> Any:
         # the last byte of each record is its invalidation byte, 0x04 and 0x08
         return self.read((0, 3, position), invalidation_bytes=1)[1]

@@ -46,7 +46,6 @@
     PyObject_Print(o, stdout, 0); \
     printf("\n");
 
-char err_string[1024];
 
 struct sort_group
 {
@@ -2170,6 +2169,7 @@ typedef struct ProcessesingBlock {
   Py_ssize_t idx;
   char * inptr0;
   char * inptr1;
+  char err_string[1024];
 
 #if defined(_WIN32)
   HANDLE bytes_ready_0;
@@ -2314,10 +2314,14 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
       if (!decompressor) {
         decompressor = libdeflate_alloc_decompressor();
       }
-      libdeflate_zlib_decompress(decompressor,
-                                 inptr, compressed_size,
-                                 pUncomp, original_size,
-                                 NULL);
+      result = libdeflate_zlib_decompress(decompressor,
+                                          inptr, compressed_size,
+                                          pUncomp, original_size,
+                                          NULL);
+      if (result != LIBDEFLATE_SUCCESS) {
+        snprintf(thread_info->err_string, 1024, "libdeflate_zlib_decompress failed with code: %d", result);
+        goto block_done;
+      }
     }
     else if ((block_type == 3) || (block_type == 4)) {
       // LZ with or without transposition
@@ -2343,8 +2347,8 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
       if (!dctx) {
         size_t const dctxStatus = LZ4F_createDecompressionContext(&dctx, LZ4F_VERSION);
         if (LZ4F_isError(dctxStatus)) {
-          snprintf(err_string, 1024, "LZ4F_dctx creation error: %s\n\0", LZ4F_getErrorName(dctxStatus));
-          goto thread_cleanup;
+          snprintf(thread_info->err_string, 1024, "LZ4F_dctx creation error: %s\n\0", LZ4F_getErrorName(dctxStatus));
+          goto block_done;
         }
       }
       // the context is reused, a cut frame in the previous block would leave it mid frame
@@ -2353,8 +2357,8 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
       LZ4F_frameInfo_t info;
       { size_t const fires = LZ4F_getFrameInfo(dctx, &info, source_cursor, &source_read);
         if (LZ4F_isError(fires)) {
-          snprintf(err_string, 1024, "LZ4F_getFrameInfo error: %s\n\0", LZ4F_getErrorName(fires));
-          goto thread_cleanup;
+          snprintf(thread_info->err_string, 1024, "LZ4F_getFrameInfo error: %s\n\0", LZ4F_getErrorName(fires));
+          goto block_done;
         }
       }
 
@@ -2373,17 +2377,25 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
 
         if (LZ4F_isError (result))
         {
-          snprintf(err_string, 1024, "LZ4F_decompress failed with code: %s\n\0", LZ4F_getErrorName(result));
-          goto thread_cleanup;
+          snprintf(thread_info->err_string, 1024, "LZ4F_decompress failed with code: %s\n\0", LZ4F_getErrorName(result));
+          goto block_done;
         }
 
         destination_written += destination_write;
         source_cursor += source_read;
+        if ((result == 0) || (source_cursor == source_end)) break;
+        if (!destination_write && !source_read) {
+          snprintf(thread_info->err_string, 1024, "LZ4F_decompress returned more than %zu bytes", destination_size);
+          goto block_done;
+        }
         source_read = source_end - source_cursor;
-        if ((result == 0) || (source_cursor == source_end) ) break;
 
         destination_cursor = (char *) (pUncomp + destination_written);
         destination_write = destination_size - destination_written;
+      }
+      if (destination_written != destination_size) {
+        snprintf(thread_info->err_string, 1024, "LZ4F_decompress returned %zu of %zu bytes", destination_written, destination_size);
+        goto block_done;
       }
     }
     else if ((block_type == 5) || (block_type == 6)) {
@@ -2396,15 +2408,15 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
       if (!zstd_dctx) {
         zstd_dctx = ZSTD_createDCtx();
         if (!zstd_dctx) {
-          snprintf(err_string, 1024, "ZSTD_createDCtx failed\n\0");
-          goto thread_cleanup;
+          snprintf(thread_info->err_string, 1024, "ZSTD_createDCtx failed\n\0");
+          goto block_done;
         }
       }
       size_t const dSize = ZSTD_decompressDCtx(zstd_dctx, pUncomp, original_size, inptr, compressed_size);
       if (dSize != original_size)
       {
-        snprintf(err_string, 1024, "ZSTD_decompress failed\n\0");
-        goto thread_cleanup;
+        snprintf(thread_info->err_string, 1024, "ZSTD_decompress failed\n\0");
+        goto block_done;
       }
     }
 
@@ -2497,6 +2509,8 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
       }
     }
 
+  block_done:
+    // also after an error, the reading thread waits for this
 #if defined(_WIN32)
     if (on_inptr0) {
       SetEvent(thread_info->block_ready_0);
@@ -2527,7 +2541,6 @@ void * get_channel_raw_bytes_complete_decompress_thread(void *lpParam)
     // printf("\tThr %d set event\n", thread_info->idx);
   }
 
-  thread_cleanup:
   if (decompressor) libdeflate_free_decompressor(decompressor);
   if (dctx) LZ4F_freeDecompressionContext(dctx);
   if (zstd_dctx) ZSTD_freeDCtx(zstd_dctx);
@@ -2589,24 +2602,21 @@ DWORD WINAPI get_channel_raw_bytes_complete_C(LPVOID lpParam)
                         0);
     if (hFile == INVALID_HANDLE_VALUE) {
       fprintf(stderr, "CreateFile failed with error %d\n", GetLastError());
-      snprintf(err_string, 1024, "CreateFile failed with error %d\n\0", GetLastError());
-      PyErr_SetString(PyExc_OSError, err_string);
+      snprintf(thread_info->err_string, 1024, "CreateFile failed with error %d\n\0", GetLastError());
       THREAD_RETURN_NULL();
     }
   }
 
   if (!GetFileSizeEx(hFile, &liFileSize)) {
     fprintf(stderr, "GetFileSize failed with error %d\n", GetLastError());
-    snprintf(err_string, 1024, "GetFileSize failed with error %d\n\0", GetLastError());
-    PyErr_SetString(PyExc_OSError, err_string);
+    snprintf(thread_info->err_string, 1024, "GetFileSize failed with error %d\n\0", GetLastError());
     CloseHandle(hFile);
     THREAD_RETURN_NULL();
   }
 
   if (liFileSize.QuadPart == 0) {
     fprintf(stderr, "File is empty\n");
-    snprintf(err_string, 1024, "File is empty\n\0");
-    PyErr_SetString(PyExc_OSError, err_string);
+    snprintf(thread_info->err_string, 1024, "File is empty\n\0");
     CloseHandle(hFile);
     THREAD_RETURN_NULL();
   }
@@ -2620,8 +2630,7 @@ DWORD WINAPI get_channel_raw_bytes_complete_C(LPVOID lpParam)
            NULL);                         // Name
   if (hMap == 0) {
     fprintf(stderr, "CreateFileMapping failed with error %d\n", GetLastError());
-    snprintf(err_string, 1024, "CreateFileMapping failed with error %d\n\0", GetLastError());
-    PyErr_SetString(PyExc_OSError, err_string);
+    snprintf(thread_info->err_string, 1024, "CreateFileMapping failed with error %d\n\0", GetLastError());
     CloseHandle(hFile);
     THREAD_RETURN_NULL();
   }
@@ -2634,8 +2643,7 @@ DWORD WINAPI get_channel_raw_bytes_complete_C(LPVOID lpParam)
                 0);                    // dwNumberOfBytesToMap
   if (lpBasePtr == NULL) {
     fprintf(stderr, "MapViewOfFile failed with error %d\n", GetLastError());
-    snprintf(err_string, 1024, "MapViewOfFile failed with error %d\n\0", GetLastError());
-    PyErr_SetString(PyExc_OSError, err_string);
+    snprintf(thread_info->err_string, 1024, "MapViewOfFile failed with error %d\n\0", GetLastError());
     CloseHandle(hMap);
     CloseHandle(hFile);
     THREAD_RETURN_NULL();
@@ -2678,7 +2686,7 @@ DWORD WINAPI get_channel_raw_bytes_complete_C(LPVOID lpParam)
             );
 
   if (!hthread) {
-    PyErr_SetString(PyExc_ValueError, "Failed to create decompress thread\n\0");
+    snprintf(thread_info->err_string, 1024, "Failed to create decompress thread");
     THREAD_RETURN_NULL();
   }
 
@@ -2753,9 +2761,19 @@ void * get_channel_raw_bytes_complete_C(void *lpParam )
   struct stat statbuf;
   uint8_t * lpBasePtr;
 
+  if (fdin < 0) {
+    snprintf(thread_info->err_string, 1024, "Failed to open %s", thread_info->file_name);
+    THREAD_RETURN_NULL();
+  }
+
   fstat (fdin, &statbuf);
 
   lpBasePtr = mmap (0, statbuf.st_size, PROT_READ, MAP_SHARED, fdin, 0);
+  if (lpBasePtr == MAP_FAILED) {
+    snprintf(thread_info->err_string, 1024, "Failed to map %s", thread_info->file_name);
+    close(fdin);
+    THREAD_RETURN_NULL();
+  }
 
   pthread_t dwthread;
 
@@ -2776,7 +2794,7 @@ void * get_channel_raw_bytes_complete_C(void *lpParam )
 
   if (pthread_create(&dwthread, NULL, get_channel_raw_bytes_complete_decompress_thread, lpParam))
   {
-    PyErr_SetString(PyExc_ValueError, "Failed to create processing thread\n\0");
+    snprintf(thread_info->err_string, 1024, "Failed to create processing thread");
     THREAD_RETURN_NULL();
   }
 
@@ -3069,6 +3087,7 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
         thread_info[i].record_size = record_size;
         thread_info[i].idx = i;
         thread_info[i].thread_count = thread_count;
+        thread_info[i].err_string[0] = 0;
 #if defined(_WIN32)
         thread_info[i].file_name = PyUnicode_AsWideCharString(file_name, &out_size);
 #else
@@ -3119,6 +3138,7 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
       for (int i=0; i< thread_count; i++) {
         if (thread_info[i].inptr0) free(thread_info[i].inptr0);
         if (thread_info[i].inptr1) free(thread_info[i].inptr1);
+        if (thread_info[i].err_string[0] && !PyErr_Occurred()) PyErr_SetString(PyExc_ValueError, thread_info[i].err_string);
       }
 
       free(block_info);
@@ -3127,6 +3147,13 @@ static PyObject *get_channel_raw_bytes_complete(PyObject *self, PyObject *args)
 #if defined(_WIN32)
       free(hThreads);
 #endif
+
+      if (PyErr_Occurred()) {
+        for (int i=0; i<signal_and_invalidation_count; i++) Py_DECREF(signal_info[i].obj);
+        free(signal_info);
+        Py_XDECREF(InvalidationArray);
+        return NULL;
+      }
     }
 
     PyObject *inv, *inv_array, *origin;
