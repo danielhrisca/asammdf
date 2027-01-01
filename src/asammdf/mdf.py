@@ -195,6 +195,57 @@ def get_measurement_timestamp_and_version(
     return header.start_time, version
 
 
+def _in_time_range(time: float, start: float | None, stop: float | None) -> bool:
+    # event times are products of two numbers, so they can be off by some last bits at the limits
+    return (start is None or time >= start or math.isclose(time, start, rel_tol=1e-15)) and (
+        stop is None or time <= stop or math.isclose(time, stop, rel_tol=1e-15)
+    )
+
+
+def _get_scopes(event: EventBlock, events: list[EventBlock]) -> list[tuple[int, int] | int]:
+    if event.scopes:
+        return event.scopes
+    else:
+        if event.parent is not None:
+            return _get_scopes(events[event.parent], events)
+        elif event.range_start is not None and event.range_type != v4c.EVENT_RANGE_TYPE_BEGINNING:
+            return _get_scopes(events[event.range_start], events)
+        else:
+            return event.scopes
+
+
+def _renumber_events(events: dict[int, EventBlock], first_index: int = 0) -> list[EventBlock]:
+    """Update parent and range start of `events`, which has the previous index of each event as key."""
+    index_map = {index: first_index + i for i, index in enumerate(events)}
+    for event in events.values():
+        event.parent = index_map.get(event.parent)
+        if event.range_start is not None and event.range_start not in index_map:
+            # the other end of the range is gone
+            event.range_type = v4c.EVENT_RANGE_TYPE_POINT
+        event.range_start = index_map.get(event.range_start)
+    return list(events.values())
+
+
+def _cut_events(events: list[EventBlock], start: float | None, stop: float | None) -> list[EventBlock]:
+    """Keep the events between `start` and `stop`. This changes the references of the events."""
+    kept = {
+        index: event
+        for index, event in enumerate(events)
+        if event.sync_type != v4c.EVENT_SYNC_TYPE_S or _in_time_range(event.value, start, stop)
+    }
+    valid = {None, *kept}
+    for event in kept.values():
+        if not event.scopes and not {event.parent, event.range_start} <= valid:
+            # the event had the scopes of an event that is gone
+            event.scopes.extend(_get_scopes(event, events))
+            for i in range(len(event.scopes)):
+                event[f"scope_{i}_addr"] = 0
+            event.scope_nr = len(event.scopes)
+            event.links_nr += event.scope_nr
+            event.block_len += 8 * event.scope_nr
+    return _renumber_events(kept)
+
+
 def _copy_start_time(
     source: v4b.HeaderBlock | v3b.HeaderBlock, target: v4b.HeaderBlock | v3b.HeaderBlock, delta: float | None = None
 ) -> None:
@@ -543,24 +594,58 @@ class MDF:
             else:
                 return min(t_min) < min(other_t_min)
 
-    def _transfer_events(self, other: "MDF") -> None:
-        def get_scopes(event: EventBlock, events: list[EventBlock]) -> list[tuple[int, int] | int]:
-            if event.scopes:
-                return event.scopes
-            else:
-                if event.parent is not None:
-                    return get_scopes(events[event.parent], events)
-                elif event.range_start is not None:
-                    return get_scopes(events[event.range_start], events)
-                else:
-                    return event.scopes
+    def _event_scopes(
+        self, other: "MDF", group_index: int, included_channels: dict[int, list[int]], groups: range
+    ) -> dict[Any, Any]:
+        """Map the groups and channels of a virtual group of `other` to the output `groups` it was appended to."""
+        if not isinstance(other._mdf, mdf_v4.MDF4) or not other._mdf.events:
+            return {group_index: groups[0]}  # MDF 3 triggers refer to groups only
+
+        def channels(mdf: "MDF", indexes: Iterable[int]) -> dict[str, list[tuple[int, int]]]:
+            by_name: dict[str, list[tuple[int, int]]] = {}
+            for gp in indexes:
+                store = mdf.groups[gp].channels
+                # an iteration over the channels of MDF 4 skips the members of structures
+                for ch in store.all_channels() if isinstance(mdf._mdf, mdf_v4.MDF4) else range(len(store)):
+                    by_name.setdefault(store[ch].name, []).append((gp, ch))
+            return by_name
+
+        scopes: dict[Any, Any] = {}
+        outputs = channels(self, groups)
+        for name, refs in channels(other, included_channels).items():
+            for ref, output in zip(refs, outputs.get(name, []), strict=False):
+                # with column storage the group stands for its only channel
+                scopes[ref], scopes[ref[0]] = output, output[0]
+        scopes[group_index] = groups[0]
+        return scopes
+
+    def _transfer_events(
+        self,
+        other: "MDF",
+        offset: float = 0.0,
+        scope_map: dict[Any, Any] | None = None,
+        groups: Iterable[int] | None = None,
+        start: float | None = None,
+        stop: float | None = None,
+    ) -> None:
+        # offset is added to the event times, scope_map has the output group or channel of each one of other,
+        # groups are the output groups of other if they are not all groups, events outside of start and stop are skipped
+        def output_scope(ref: tuple[int, int] | int) -> tuple[int, int] | int:
+            if scope_map is None:
+                return ref
+            return scope_map.get(ref, scope_map.get(ref if isinstance(ref, int) else ref[0], len(self.groups)))
 
         if isinstance(other._mdf, mdf_v4.MDF4):
-            for event in other._mdf.events:
+            events = other._mdf.events
+            if start is not None or stop is not None:
+                events = _cut_events(deepcopy(events), start, stop)
+            new_events: dict[int, EventBlock] = {}
+            for event_index, event in enumerate(events):
                 if isinstance(self._mdf, mdf_v4.MDF4):
                     new_event = deepcopy(event)
                     event_valid = True
-                    for i, ref in enumerate(new_event.scopes):
+                    for i, ref in enumerate(map(output_scope, event.scopes)):
+                        new_event.scopes[i] = ref
                         if not isinstance(ref, int):
                             dg_cntr, ch_cntr = ref
                             try:
@@ -577,8 +662,11 @@ class MDF:
                     new_event.links_nr -= new_event.attachment_nr
                     new_event.block_len -= 8 * new_event.attachment_nr
                     new_event.attachment_nr = 0
+                    if offset and new_event.sync_type == v4c.EVENT_SYNC_TYPE_S:
+                        new_event.sync_base = round((new_event.value + offset) * 10**9)
+                        new_event.sync_factor = 10**-9
                     if event_valid:
-                        self._mdf.events.append(new_event)
+                        new_events[event_index] = new_event
                 else:
                     ev_type = event.event_type
                     ev_range = event.range_type
@@ -586,6 +674,8 @@ class MDF:
                     ev_factor = event.sync_factor
 
                     timestamp = ev_base * ev_factor
+                    if event.sync_type == v4c.EVENT_SYNC_TYPE_S:
+                        timestamp += offset
 
                     try:
                         comment_elem = ET.fromstring(event.comment.replace(' xmlns="http://www.asam.net/mdf/v4"', ""))
@@ -635,9 +725,9 @@ class MDF:
                     else:
                         comment += "marker"
 
-                    scopes = get_scopes(event, other._mdf.events)
+                    scopes = _get_scopes(event, events)
                     if scopes:
-                        for i, ref in enumerate(scopes):
+                        for ref in map(output_scope, scopes):
                             event_valid = True
                             if not isinstance(ref, int):
                                 dg_cntr, ch_cntr = ref
@@ -660,7 +750,7 @@ class MDF:
                                     comment=comment,
                                 )
                     else:
-                        for i, _ in enumerate(self.groups):
+                        for i in range(len(self.groups)) if groups is None else groups:
                             self._mdf.add_trigger(
                                 i,
                                 timestamp,
@@ -669,11 +759,18 @@ class MDF:
                                 comment=comment,
                             )
 
+            if isinstance(self._mdf, mdf_v4.MDF4):
+                self._mdf.events.extend(_renumber_events(new_events, len(self._mdf.events)))
+
         else:
             for trigger_info in other._mdf.iter_get_triggers():
+                if not _in_time_range(trigger_info["time"], start, stop):
+                    continue
                 comment = trigger_info["comment"]
-                timestamp = trigger_info["time"]
-                group = trigger_info["group"]
+                timestamp = trigger_info["time"] + offset
+                group = output_scope(trigger_info["group"])
+                if group == len(self.groups):
+                    continue
 
                 if not isinstance(self._mdf, mdf_v4.MDF4):
                     self._mdf.add_trigger(
@@ -684,7 +781,7 @@ class MDF:
                         comment=comment,
                     )
                 else:
-                    if timestamp:
+                    if trigger_info["time"]:
                         ev_type = v4c.EVENT_TYPE_TRIGGER
                     else:
                         ev_type = v4c.EVENT_TYPE_START_RECORDING_TRIGGER
@@ -1547,7 +1644,8 @@ class MDF:
                         print("return terminated")
                         raise Terminated
 
-        out._transfer_metadata(self, message=f"Cut from {start_} to {stop_}")
+        out._transfer_events(self, -delta, start=start, stop=stop)
+        out._transfer_header_data(self, message=f"Cut from {start_} to {stop_}")
 
         return out
 
@@ -1773,6 +1871,10 @@ class MDF:
                     if progress.stop:
                         print("return terminated")
                         raise Terminated
+
+        self._mdf.events = _cut_events(self._mdf.events, start, stop)
+        # save only sets the address if there are events
+        self._mdf.header.first_event_addr = 0
 
         return self
 
@@ -2043,6 +2145,9 @@ class MDF:
                         info.address = tell()
                         info.location = v4c.LOCATION_TEMPORARY_FILE
                         write(read(info.compressed_size))
+
+        out._mdf.events = _cut_events(out._mdf.events, start, stop)
+        out._mdf.header.first_event_addr = 0
 
         return out
 
@@ -3633,7 +3738,7 @@ class MDF:
 
         cg_dtypes: dict[int, list[np.dtype[Any]]] = {}
         included_channel_names: list[list[str]] = []
-        cg_map: dict[int, int] = {}
+        cg_map: dict[int, range] = {}
         invalidation_signals: dict[int, dict[int, int]] = {}
 
         if add_samples_origin:
@@ -3808,6 +3913,7 @@ class MDF:
             if backlogs and (direct_timestamp_continuation or max(backlogs) >= 0):
                 shift += max(backlogs) + min(deltas, default=0.001)
 
+            scope_map: dict[Any, Any] = {}
             for i, group_index in enumerate(mdf.virtual_groups):
                 # save original group index for extension
                 # replace with the translated group index
@@ -3914,7 +4020,8 @@ class MDF:
                             common_timebase=True,
                         )
                         MDF._transfer_channel_group_data(merged.groups[cg_nr].channel_group, cg)
-                        cg_map[group_index] = cg_nr
+                        # arrays and column storage add more groups
+                        cg_map[group_index] = range(cg_nr, len(merged.groups))
                         cg_dtypes[cg_nr] = [sig.samples.dtype for sig in signals]
 
                     else:
@@ -3974,10 +4081,10 @@ class MDF:
                                         None,
                                     )
                                 )
-                            cg_nr = cg_map[group_index]
+                            cg_nr = cg_map[group_index].start
                             # set the original channel group number back for extension
                             if reorder_channel_groups:
-                                cg_nr = cg_map[origin_gp_idx]
+                                cg_nr = cg_map[origin_gp_idx].start
                             # the first file sets the record layout, so extend would reinterpret the bytes of
                             # a number stored with another width or as float instead of integer in a later file
                             for name, (samples, _), dtype in zip(
@@ -4002,9 +4109,12 @@ class MDF:
                         raise Terminated
 
                 last_timestamps[i] = last_timestamp
+                if output_groups := cg_map.get(origin_gp_idx if reorder_channel_groups else group_index):
+                    scope_map.update(merged._event_scopes(mdf, group_index, included_channels, output_groups))
 
             if mdf_index == 0:
-                merged._transfer_metadata(mdf)
+                merged._transfer_header_data(mdf)
+            merged._transfer_events(mdf, shift, scope_map)
 
             if progress is not None:
                 if callable(progress):
@@ -4163,6 +4273,8 @@ class MDF:
             if mdf_index == oldest_index:
                 _copy_start_time(mdf.header, stacked.header)
 
+            first_group = len(stacked.groups)
+            scope_map: dict[Any, Any] = {}
             for i, group in enumerate(mdf.virtual_groups):
                 included_channels = mdf.included_channels(group)[group]
                 # a group with only its master channel has no channels to stack
@@ -4186,6 +4298,8 @@ class MDF:
                             common_timebase=True,
                         )
                         MDF._transfer_channel_group_data(stacked.groups[dg_cntr].channel_group, cg)
+                        output_groups = range(dg_cntr, len(stacked.groups))
+                        scope_map.update(stacked._event_scopes(mdf, group, included_channels, output_groups))
                     else:
                         signals_samples = typing.cast(list[tuple[NDArray[Any], None]], signals)
                         master = signals_samples[0][0]
@@ -4214,7 +4328,8 @@ class MDF:
                         raise Terminated
 
             if mdf_index == 0:
-                stacked._transfer_metadata(mdf)
+                stacked._transfer_header_data(mdf)
+            stacked._transfer_events(mdf, offset, scope_map, range(first_group, len(stacked.groups)))
 
             if not input_types[mdf_index]:
                 mdf.close()

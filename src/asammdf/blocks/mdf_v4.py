@@ -9056,9 +9056,6 @@ class MDF4(MDF_Common[Group]):
                         else:
                             event.group_name_addr = 0
 
-                    event.parent_ev_addr = ev_map[event.parent] if event.parent is not None else 0
-                    event.range_start_ev_addr = ev_map[event.range_start] if event.range_start is not None else 0
-
                 for i in range(len(self.events) - 1):
                     self.events[i].next_ev_addr = self.events[i + 1].address
                 self.events[-1].next_ev_addr = 0
@@ -9105,6 +9102,9 @@ class MDF4(MDF_Common[Group]):
                             channel.data_block_addr = self.attachments[channel.attachment].address
 
             for event in self.events:
+                # a range can have links in both directions, so all events need their address first
+                event.parent_ev_addr = ev_map[event.parent] if event.parent is not None else 0
+                event.range_start_ev_addr = ev_map[event.range_start] if event.range_start is not None else 0
                 for i in range(event.attachment_nr):
                     key = f"attachment_{i}_addr"
                     addr = typing.cast(int, event[key])
