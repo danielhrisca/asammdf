@@ -3149,7 +3149,13 @@ class MDF4(MDF_Common[Group]):
         else:
             byte_size = s_size // 8 or 1
 
-            if sig_dtype.kind == "u" and 0 < signal.bit_count <= 4:
+            # a small bit count cuts larger values (calculated signals) and the low byte of big endian values
+            if (
+                sig_dtype.kind == "u"
+                and s_type == v4c.DATA_TYPE_UNSIGNED_INTEL
+                and 0 < signal.bit_count <= 4
+                and np.asarray(samples).max(initial=0) < 1 << signal.bit_count
+            ):
                 s_size = signal.bit_count
 
             if signal.flags & signal.Flags.stream_sync:
