@@ -3,9 +3,9 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from functools import wraps
 import logging
+import mmap
 from pathlib import Path
-import typing
-from typing import Any, Concatenate, Generic, Required
+from typing import Any, Concatenate, Generic, IO, Required
 
 import numpy as np
 from numpy.typing import DTypeLike, NDArray
@@ -20,6 +20,7 @@ from .utils import (
     ChannelsDB,
     ChannelsStore,
     DataBlockInfo,
+    FileLike,
     MdfException,
     SignalDataBlockInfo,
 )
@@ -55,6 +56,7 @@ _ST = TypeVar("_ST", list[int], list[int] | list[tuple[int, int]] | np.dtype[Any
 class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
     __slots__ = (
         "_channel_dependencies",
+        "_data_block_offsets",
         "_data_blocks",
         "_version",
         "channel_group",
@@ -86,6 +88,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         self.trigger: v3b.TriggerBlock | None = None
         self.sorted: bool
         self.string_dtypes: list[np.dtype[np.bytes_]] = []
+        self._data_block_offsets: tuple[int, list[int] | None] = (0, None)
         self._data_blocks: list[DataBlockInfo] | Iterator[DataBlockInfo] | tuple[DataBlockInfo] | Exception = []
         self.signal_invalidation_bits_nr: dict[int, int] = {}
         self.signal_types: _ST = []
@@ -112,6 +115,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
 
         if cycles < current_cycles:
 
+            self._data_block_offsets = (0, None)
             channel_group.cycles_nr = cycles
             delta = record_size * (current_cycles - cycles)
             inval_delta = invalidation_size * (current_cycles - cycles)
@@ -148,7 +152,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
                 if delta <= 0:
                     break
 
-    def cycles(self):
+    def cycles(self) -> int:
 
         total_size = 0
         for block in self.data_blocks:
@@ -179,6 +183,22 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
     @data_blocks.setter
     def data_blocks(self, info: list[DataBlockInfo] | Iterator[DataBlockInfo] | tuple[DataBlockInfo]) -> None:
         self._data_blocks = info
+        self._data_block_offsets = (0, None)
+
+    def data_block_offsets(self) -> list[int] | None:
+        """Byte offsets in the uncompressed group, including the end of the last block."""
+        blocks = self.data_blocks
+        # extend() appends to the list. Replacing or shortening the group clears the index.
+        count, offsets = self._data_block_offsets
+        if count != len(blocks):
+            offsets = [0]
+            for block in blocks:
+                if block.block_limit is not None or block.original_size < 0:
+                    offsets = None
+                    break
+                offsets.append(offsets[-1] + block.original_size)
+            self._data_block_offsets = len(blocks), offsets
+        return offsets
 
     @property
     def channel_dependencies(self):
@@ -198,6 +218,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         return hasattr(self, item)
 
     def clear(self) -> None:
+        self._data_block_offsets = (0, None)
         if isinstance(self._data_blocks, list):
             self._data_blocks.clear()
         else:
@@ -211,7 +232,7 @@ class Group(Generic[_DG, _CG, _CN, _CD, _ST]):
         if blocks := self.channels[index].signal_data:
             yield from blocks
 
-    def record_size(self):
+    def record_size(self) -> int:
         if self._record_size == -1:
 
             size = self.channel_group.samples_byte_nr
@@ -237,30 +258,30 @@ _Group = TypeVar("_Group", GroupV3, GroupV4)
 
 class DiskCache:
 
-    def __init__(self, max_size=GLOBAL_OPTIONS["max_disk_cache_size"]):
+    def __init__(self, max_size: int = GLOBAL_OPTIONS["max_disk_cache_size"]) -> None:
         self.size = 0
         self.max_size = max_size
-        self.blocks = {}
+        self.blocks: dict[tuple[FileLike | mmap.mmap | IO[bytes], int, int | None], tuple[bytes | bytearray, int]] = {}
 
-    def clear(self):
+    def clear(self) -> None:
         self.size = 0
         self.blocks.clear()
 
-    def get(self, stream, info):
+    def get(self, stream: FileLike | mmap.mmap | IO[bytes], info: DataBlockInfo) -> tuple[bytes | bytearray, int]:
         # the same address can be used in the file and in the temporary file
         key = stream, info.address, info.block_limit
         if key in self.blocks:
             return self.blocks[key]
 
         stream.seek(info.address)
-        new_data = stream.read(info.compressed_size)
+        new_data: bytes | bytearray = stream.read(info.compressed_size)
 
         if info.block_type:
             new_data = decompress(new_data, info.block_type, info.original_size)
 
             if info.block_type % 2 == 0:
                 # tranposed data
-                cols = typing.cast(int, info.param)
+                cols = info.param
                 lines = info.original_size // cols
                 matrix_size = lines * cols
 
@@ -282,7 +303,7 @@ class DiskCache:
             while size + self.size > self.max_size:
 
                 first_key = next(iter(self.blocks))
-                first_data, first_data_size = self.blocks.pop(first_key)
+                _, first_data_size = self.blocks.pop(first_key)
                 self.size -= first_data_size
 
             self.size += size

@@ -2186,7 +2186,14 @@ if sys.platform == "win32":
                 return os.write(self.file, line)
 
 
-def validate_blocks(blocks: list[DataBlockInfo], record_size: int, file_limit: int | None) -> bool:
+def validate_blocks(
+    blocks: list[DataBlockInfo], record_size: int, file_limit: int | None, total_size: int | None = None
+) -> bool:
+    # Small groups never use the native reader. Larger ones still need every check below.
+    min_size = 200 * 1024 * 1024
+    if total_size is not None and total_size < min_size:
+        return False
+
     location = None
     size = 0
     for block in blocks:
@@ -2212,10 +2219,7 @@ def validate_blocks(blocks: list[DataBlockInfo], record_size: int, file_limit: i
 
         size += block.original_size
 
-    if size < 200 * 1024 * 1024:
-        return False
-    else:
-        return True
+    return size >= min_size
 
 
 def astype(arr, dtype):
