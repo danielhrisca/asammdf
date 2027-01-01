@@ -945,6 +945,13 @@ class Signal:  # noqa: PLW1641
                     index_cache[key] = (signal.timestamps, new_timestamps, idx)
                 return idx
 
+            def linear() -> NDArray[Any]:
+                if invalidation_bits is None or invalidation_bits.all() or not invalidation_bits.any():
+                    return np.interp(new_timestamps, signal.timestamps, signal.samples)
+                # an invalid sample must not change the values next to it
+                valid = invalidation_bits == 0
+                return np.interp(new_timestamps, signal.timestamps[valid], signal.samples[valid])
+
             if not len(signal.samples):
                 return Signal(
                     self.samples[:0].copy(),
@@ -970,7 +977,7 @@ class Signal:  # noqa: PLW1641
                             invalidation_bits = invalidation_bits[idx]
 
                     else:
-                        s = np.interp(new_timestamps, signal.timestamps, signal.samples)
+                        s = linear()
 
                         if invalidation_bits is not None:
                             idx = previous_index()
@@ -987,7 +994,7 @@ class Signal:  # noqa: PLW1641
                         integer_interpolation_mode = IntegerInterpolation.REPEAT_PREVIOUS_SAMPLE
 
                     if integer_interpolation_mode == IntegerInterpolation.LINEAR_INTERPOLATION:
-                        s = np.interp(new_timestamps, signal.timestamps, signal.samples).astype(signal.samples.dtype)
+                        s = linear().astype(signal.samples.dtype)
 
                         if invalidation_bits is not None:
                             idx = previous_index()
