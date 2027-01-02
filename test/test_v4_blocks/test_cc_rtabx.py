@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from asammdf.blocks.conversion_utils import from_dict
+from asammdf.blocks.conversion_utils import conversion_transfer, from_dict
 
 
 class TestValueRangeToText(unittest.TestCase):
@@ -36,6 +36,27 @@ class TestValueRangeToText(unittest.TestCase):
             )
             values = conversion.convert(raw[:count])
             self.assertEqual(values[:4].tolist(), expected, count)
+
+    def test_integer_raw_value_on_a_shared_bound(self) -> None:
+        raw = np.resize(np.array([5, 10, 11, 20, 21], dtype=np.uint8), 100)
+        expected = [b"low", b"high", b"high", b"high", b"out"]
+
+        conversion = from_dict(
+            {
+                "lower_0": 0,
+                "upper_0": 10,
+                "text_0": b"low",
+                "lower_1": 10,
+                "upper_1": 20,
+                "text_1": b"high",
+                "default_addr": b"out",
+            }
+        )
+        for count in (99, 100):
+            self.assertEqual(conversion.convert(raw[:count])[:5].tolist(), expected, count)
+
+        mdf3_conversion = conversion_transfer(conversion, version=3)
+        self.assertEqual(mdf3_conversion.convert(raw)[:5].tolist(), expected)
 
 
 if __name__ == "__main__":

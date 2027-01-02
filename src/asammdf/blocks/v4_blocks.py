@@ -3965,6 +3965,8 @@ class ChannelConversion(_ChannelConversionBase):
                 # integer raw values include the upper bound
                 idx1 = np.searchsorted(lower_vals, new_values, side="right") - 1
                 idx2 = np.searchsorted(upper_vals, new_values, side="left")
+                # a bound shared by two ranges belongs to the second one
+                idx2 = np.maximum(idx1, idx2)
 
             idx_ne = np.nonzero(idx1 != idx2)[0]
             idx_eq = np.nonzero(idx1 == idx2)[0]
@@ -4381,6 +4383,8 @@ class ChannelConversion(_ChannelConversionBase):
             else:
                 idx1 = np.searchsorted(lower_vals, new_values, side="right") - 1
                 idx2 = np.searchsorted(upper_vals, new_values, side="left")
+                # a bound shared by two ranges belongs to the second one
+                idx2 = np.maximum(idx1, idx2)
 
             idx_ne = np.argwhere(idx1 != idx2).ravel()
             idx_eq = np.argwhere(idx1 == idx2).ravel()
@@ -4492,7 +4496,7 @@ class ChannelConversion(_ChannelConversionBase):
 
             if new_values.dtype.kind in "ui":
                 for v in objects:
-                    for l, u, p in zip(lower, upper, phys, strict=False):
+                    for l, u, p in zip(reversed(lower), reversed(upper), reversed(phys), strict=False):
                         if l <= v <= u:
                             if isinstance(p, bytes):
                                 ret.append(p)

@@ -1645,6 +1645,8 @@ address: {hex(self.address)}
 
                 idx1 = np.searchsorted(lower, new_values, side="right") - 1
                 idx2 = np.searchsorted(upper, new_values, side="left")
+                # a bound shared by two ranges belongs to the second one
+                idx2 = np.maximum(idx1, idx2)
 
                 idx = np.argwhere(idx1 != idx2).flatten()
 
